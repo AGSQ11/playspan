@@ -24,6 +24,7 @@ test('test snapshot tool list', async ({ client }) => {
     'browser_drag',
     'browser_drop',
     'browser_evaluate',
+    'browser_extract_content',
     'browser_file_upload',
     'browser_fill_form',
     'browser_find',

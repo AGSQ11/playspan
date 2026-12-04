@@ -453,6 +453,21 @@ const evaluate = declareCommand({
   toolParams: ({ func, target, filename, format }) => ({ function: func, filename, target, format }),
 });
 
+const extract = declareCommand({
+  name: 'extract',
+  description: 'Extract the readable content of the page or element as markdown, plain text or table data',
+  category: 'core',
+  args: z.object({
+    target: z.string().optional().describe(elementTargetDescription),
+  }),
+  options: z.object({
+    format: z.enum(['markdown', 'text', 'tables']).optional().describe('Result format: markdown (default), text (plain text without links), or tables (each table as JSON with headers and rows).'),
+    filename: z.string().optional().describe('Save the content to a file instead of returning it in the response.'),
+  }),
+  toolName: 'browser_extract_content',
+  toolParams: ({ target, format, filename }) => ({ target, format, filename }),
+});
+
 const dialogAccept = declareCommand({
   name: 'dialog-accept',
   description: 'Accept a dialog',
@@ -1350,6 +1365,7 @@ const commandsArray: AnyCommandSchema[] = [
   snapshot,
   find,
   evaluate,
+  extract,
   consoleList,
   dialogAccept,
   dialogDismiss,
