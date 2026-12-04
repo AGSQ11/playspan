@@ -26,6 +26,7 @@ import { isPathInside, isSystemDirectory, isWritableDirectory, resolveSymlinks, 
 import { playwright } from '../../inprocess';
 
 import { dedent, languageGeneratorId, secretCode } from './codegen';
+import { isInSiteMemoryDir } from './siteMemory';
 import { Tab } from './tab';
 import { throwIfExecutableMissing } from '../utils/browserErrors';
 
@@ -628,6 +629,10 @@ async function gitIgnoreDefaultOutputDir(options: ContextOptions) {
 }
 
 async function checkFile(options: ContextOptions, resolvedFilename: string, flags: { origin: 'code' | 'llm' }) {
+  // The notes of the site memory are for the memory tools only, also when the directory is in an allowed root.
+  if (flags.origin === 'llm' && options.config.memoryDir && await isInSiteMemoryDir(options.config.memoryDir, resolvedFilename))
+    throw new Error(`File access denied: ${resolvedFilename} is in the site memory directory. Only browser_memory_read and browser_memory_write can read and write the notes of a site.`);
+
   // Trust code and unrestricted file access.
   if (flags.origin === 'code' || options.config.allowUnrestrictedFileAccess || options.config.skillMode)
     return;

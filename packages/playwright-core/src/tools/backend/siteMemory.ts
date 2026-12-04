@@ -18,6 +18,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
+import { isPathInside } from '@utils/fileUtils';
+
 import type { Context } from './context';
 import type { Response } from './response';
 
@@ -65,10 +67,45 @@ export function siteMemoryFileName(origin: string): string {
   return name + '.md';
 }
 
+const maxSymbolicLinks = 40;
+
+// Like realpath, for a path whose end is not there. A symbolic link whose target is not there is
+// followed too, because a write through it makes the target.
+async function realPathOfNewFile(file: string, links: { count: number }): Promise<string> {
+  const resolved = path.resolve(file);
+  const real = await fs.promises.realpath(resolved).catch(error => {
+    if (error.code !== 'ENOENT')
+      throw error;
+    return undefined;
+  });
+  if (real !== undefined)
+    return real;
+  const parent = path.dirname(resolved);
+  if (parent === resolved)
+    return resolved;
+  const candidate = path.join(await realPathOfNewFile(parent, links), path.basename(resolved));
+  const target = await fs.promises.readlink(candidate).catch(() => undefined);
+  if (target === undefined)
+    return candidate;
+  if (++links.count > maxSymbolicLinks)
+    throw new Error(`Too many symbolic links in ${file}.`);
+  return await realPathOfNewFile(path.resolve(path.dirname(candidate), target), links);
+}
+
+// Tells if the path is the memory directory or a path in it. The check is for the file parameters of
+// the tools that are not memory tools. It follows the symbolic links in the two paths.
+export async function isInSiteMemoryDir(memoryDir: string, file: string): Promise<boolean> {
+  const [realDir, realFile] = await Promise.all([
+    realPathOfNewFile(memoryDir, { count: 0 }),
+    realPathOfNewFile(file, { count: 0 }),
+  ]);
+  return isPathInside(realDir, realFile);
+}
+
 // All line breaks become "\n", so that each line of the notes is one line everywhere.
 const lineBreaks = /\r\n?|[\v\f\u0085\u2028\u2029]/g;
 
-// The memory directory is not a root of the general file access rules: only the memory tools use it.
+// The general file access rules refuse each path in the memory directory: only the memory tools use it.
 // They make the file name from the origin, so the file is always directly in the memory directory.
 // A symbolic link at that place is refused, also a link whose target does not exist: a read or
 // a write through it would go to a file outside of the directory.
