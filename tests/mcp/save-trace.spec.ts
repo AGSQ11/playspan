@@ -118,7 +118,6 @@ test('--save-trace saves the trace on SIGINT', async ({ startClient, server }, t
   const { client, stderr } = await startClient({ args: ['--save-trace', `--output-dir=${outputDir}`] });
   await navigate(client, server.HELLO_WORLD);
 
-  // eslint-disable-next-line no-restricted-syntax
   const pid = (client.transport as any).pid as number;
   process.kill(pid, 'SIGINT');
 
