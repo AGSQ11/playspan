@@ -175,7 +175,6 @@ export class Response {
 
   async serialize(): Promise<CallToolResult> {
     const allSections = await this._build();
-    await this._enforceOutputBudget();
     const rawSections = ['Error', 'Result', 'WebMCP tools', 'Snapshot'] as const;
     const sections = this._raw ? allSections.filter(section => rawSections.includes(section.title as typeof rawSections[number])) : allSections;
 
@@ -226,9 +225,10 @@ export class Response {
     const images: ImageContent[] = imageResponses === 'omit' ? [] : this._imageResults.map(imageResult => ({ type: 'image', data: imageResult.data.toString('base64'), mimeType: `image/${imageResult.imageType}` }));
     const imagesOnly = imageResponses === 'only' && images.length > 0 && !isError;
     const content: (TextContent | ImageContent)[] = imagesOnly ? images : [
-      { type: 'text', text: sanitizeUnicode(this._context.redactSecrets(serializedText)) },
+      { type: 'text', text: sanitizeUnicode(await this._enforceMaxResponseSize(this._context.redactSecrets(serializedText), isError)) },
       ...images,
     ];
+    await this._enforceOutputBudget();
 
     return {
       content,
@@ -245,6 +245,32 @@ export class Response {
     // A full snapshot of the whole page is what the next incremental snapshot is compared to.
     if (!this._includeSnapshotRoot && !this._includeSnapshotDepth && !!this._includeSnapshotBoxes === !!this._context.config.snapshot?.boxes)
       tab.snapshotTracker.remember(ariaSnapshot);
+  }
+
+  // The text has no secrets at this point, so that a cut can not leave a part of a secret.
+  private async _enforceMaxResponseSize(text: string, isError: boolean): Promise<string> {
+    const maxSize = this._context.config.maxResponseSize;
+    if (!maxSize || text.length <= maxSize)
+      return text;
+
+    const resolvedFile = await this.resolveClientOutputFile({ prefix: 'full-response', ext: this._json ? 'json' : 'md' }, 'Full response');
+    await fs.promises.writeFile(resolvedFile.fileName, text, 'utf-8');
+    this._writtenFiles.add(path.resolve(resolvedFile.fileName));
+
+    // Cut at the end of a line when that keeps most of the allowed text.
+    const lineEnd = text.lastIndexOf('\n', maxSize);
+    let head = text.substring(0, lineEnd < maxSize / 2 ? maxSize : lineEnd);
+    const size = `The response has ${text.length} characters, only the first ${head.length} are shown.`;
+    const hint = this._context.config.skillMode
+      ? 'To get a smaller response: search the page with the find command, take a snapshot of a part of the page with the snapshot command and its target argument or --depth option, or save the result to a file with the --filename option.'
+      : 'To get a smaller response: search the page with browser_find, take a snapshot of a part of the page with the "target" or "depth" parameters of browser_snapshot, or save the result to a file with the "filename" parameter.';
+    if (this._json)
+      return JSON.stringify({ ...(isError ? { isError: true } : {}), truncated: { message: size, file: resolvedFile.relativeName, hint }, text: head }, null, 2);
+
+    // Do not leave a code block open.
+    if (head.split('\n').filter(line => line.startsWith('```')).length % 2)
+      head += '\n```';
+    return [head, '### Response truncated', `- ${size}`, resolvedFile.printableLink, `- ${hint}`].join('\n');
   }
 
   private async _enforceOutputBudget(): Promise<void> {

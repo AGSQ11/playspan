@@ -169,6 +169,7 @@ const longhandTypes: Record<string, LonghandType> = {
   'sharedBrowserContext': 'boolean',
   'outputDir': 'string',
   'outputMaxSize': 'number',
+  'maxResponseSize': 'number',
   'imageResponses': 'string',
   'filePaths': 'string',
   'allowUnrestrictedFileAccess': 'boolean',

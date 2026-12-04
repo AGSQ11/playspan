@@ -220,6 +220,13 @@ export type Config = {
    */
   outputMaxSize?: number;
 
+  /**
+   * Maximum size of the text of a tool response, in characters. A longer response is saved to a file
+   * in the output directory, and the response has the first part of the text and a link to the file.
+   * Images are not affected. There is no limit by default.
+   */
+  maxResponseSize?: number;
+
   console?: {
     /**
      * The level of console messages to return. Each level includes the messages of more severe levels. Defaults to "info".
