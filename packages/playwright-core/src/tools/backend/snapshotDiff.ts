@@ -23,6 +23,8 @@ import type * as playwright from '../../..';
 const kMaxDiffRatio = 0.5;
 // A larger diff is not sent inline, the full snapshot goes to a file instead.
 const kMaxInlineDiffSize = 10000;
+// A deeper snapshot is not compared, the full snapshot is sent instead.
+const kMaxDiffDepth = 500;
 
 export const incrementalSnapshotLegend = '# Incremental snapshot: only the changes since the previous snapshot of this page. Nodes that are not listed did not change, their refs still work.';
 export const unchangedSnapshotMessage = 'No changes since the previous snapshot.';
@@ -73,12 +75,23 @@ export class SnapshotTracker {
     this._last = { text: snapshot, documentId: this._documentId };
   }
 
+  // The client received a view of the page that can not be compared with, the next snapshot is the full one.
+  forget() {
+    this._last = undefined;
+  }
+
   update(snapshot: string): IncrementalSnapshot {
     const last = this._last;
     this.remember(snapshot);
     if (!last || last.documentId !== this._documentId)
       return { kind: 'full' };
-    const lines = diffAriaSnapshots(last.text, snapshot);
+    let lines: string[];
+    try {
+      lines = diffAriaSnapshots(last.text, snapshot);
+    } catch {
+      // The full snapshot is always correct.
+      return { kind: 'full' };
+    }
     if (!lines.length)
       return { kind: 'unchanged' };
     const text = lines.join('\n');
@@ -104,9 +117,13 @@ function isMainFrameNavigation(page: playwright.Page, request: playwright.Reques
  * new snapshot that changed, under the lines of their ancestors:
  * - `<added>` marks a new node, its whole subtree follows;
  * - `<changed>` marks a node whose own line changed;
- * - `<moved>` marks a node that was elsewhere before, its whole subtree follows;
+ * - `<moved>` marks a node that was elsewhere before, its whole subtree follows
+ *   when it came from another parent;
  * - `<removed>` marks a node that is gone together with its subtree.
+ * The lines of one parent are in the order of the new snapshot. When the order
+ * of the children changed, all children of that parent are listed.
  * Returns no lines when the snapshots are the same.
+ * Throws when a snapshot is too deep to compare.
  */
 export function diffAriaSnapshots(from: string, to: string): string[] {
   if (from === to)
@@ -129,6 +146,8 @@ function parseSnapshot(text: string, signatures: Map<string, number>): SnapshotN
     const indent = rawLine.length - line.length;
     while (stack[stack.length - 1].indent >= indent)
       stack.pop();
+    if (stack.length > kMaxDiffDepth)
+      throw new Error('The snapshot is too deep to compare');
     const node: SnapshotNode = { line, indent, ref: refOf(line), children: [], signature: 0 };
     stack[stack.length - 1].children.push(node);
     stack.push(node);
@@ -190,11 +209,10 @@ function diffChildren(from: SnapshotNode, to: SnapshotNode, context: DiffContext
   // Matched nodes that changed their order are reported as moved.
   const fromIndexes = new Map(from.children.map((child, index) => [child, index]));
   const matched = to.children.filter(child => matches.has(child));
-  const inOrder = longestIncreasingSubsequence(matched.map(child => fromIndexes.get(matches.get(child)!)!));
-  matched.forEach((child, index) => {
-    if (!inOrder.has(index))
-      matches.delete(child);
-  });
+  const inOrderPositions = longestIncreasingSubsequence(matched.map(child => fromIndexes.get(matches.get(child)!)!));
+  const inOrder = new Set(matched.filter((child, index) => inOrderPositions.has(index)));
+  // All children are listed when their order changed, a part of them does not show the new order.
+  const reordered = inOrder.size < matched.length;
   const matchedFrom = new Set(matches.values());
 
   let fromCursor = 0;
@@ -217,11 +235,16 @@ function diffChildren(from: SnapshotNode, to: SnapshotNode, context: DiffContext
       addSubtree(child, result);
       continue;
     }
-    if (match.signature === child.signature)
+    // A removed node is listed before the next node that kept its place, this is where it was.
+    const moved = !inOrder.has(child);
+    if (!moved)
+      addRemoved(fromIndexes.get(match)!);
+    const changed = match.signature !== child.signature;
+    if (!changed && !reordered)
       continue;
-    addRemoved(fromIndexes.get(match)!);
-    result.push(renderLine(child, match.line === child.line ? undefined : '<changed>'));
-    diffChildren(match, child, context, result);
+    result.push(renderLine(child, moved ? '<moved>' : match.line === child.line ? undefined : '<changed>'));
+    if (changed)
+      diffChildren(match, child, context, result);
   }
   addRemoved(from.children.length);
 }

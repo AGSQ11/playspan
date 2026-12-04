@@ -18,6 +18,7 @@ export { setupExitWatchdog } from './mcp/watchdog';
 
 export { BrowserBackend } from './backend/browserBackend';
 export { parseResponse } from './backend/response';
+export { SnapshotTracker } from './backend/snapshotDiff';
 export { Tab } from './backend/tab';
 export { browserTools, filteredTools } from './backend/tools';
 export { start } from './utils/mcp/server';

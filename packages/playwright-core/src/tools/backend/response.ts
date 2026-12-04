@@ -262,14 +262,20 @@ export class Response {
     };
   }
 
-  private _incrementalSnapshot(tab: Tab, ariaSnapshot: string): IncrementalSnapshot | undefined {
-    if (this._context.config.snapshot?.mode !== 'incremental')
+  // Pass no snapshot when the client receives something else in its place.
+  private _incrementalSnapshot(tab: Tab | undefined, ariaSnapshot: string | undefined): IncrementalSnapshot | undefined {
+    if (!tab || this._context.config.snapshot?.mode !== 'incremental')
       return;
+    // The next incremental snapshot is compared to the last snapshot of the whole page that the client received.
+    // After any other view of the page, the client knows more than that snapshot has, so it is not used.
+    const wholePage = ariaSnapshot !== undefined && !this._includeSnapshotRoot && !this._includeSnapshotDepth && !!this._includeSnapshotBoxes === !!this._context.config.snapshot?.boxes;
+    if (!wholePage) {
+      tab.snapshotTracker.forget();
+      return;
+    }
     if (this._includeSnapshot === 'incremental')
       return tab.snapshotTracker.update(ariaSnapshot);
-    // A full snapshot of the whole page is what the next incremental snapshot is compared to.
-    if (!this._includeSnapshotRoot && !this._includeSnapshotDepth && !!this._includeSnapshotBoxes === !!this._context.config.snapshot?.boxes)
-      tab.snapshotTracker.remember(ariaSnapshot);
+    tab.snapshotTracker.remember(ariaSnapshot);
   }
 
   // The text has no secrets at this point, so that a cut can not leave a part of a secret.
@@ -384,12 +390,14 @@ export class Response {
       if (!snapshotToFile && tabSnapshot.ariaSnapshotJSON !== undefined) {
         if (webmcpListing?.tools.length)
           addSection('WebMCP tools', { json: webmcpToolsJSON(webmcpListing) }, 'json', 'webmcpTools');
+        this._incrementalSnapshot(snapshotTab, undefined);
         addSection('Snapshot', { json: tabSnapshot.ariaSnapshotJSON }, 'json');
       } else {
         let ariaSnapshot = tabSnapshot.ariaSnapshot;
         if (webmcpListing?.tools.length)
           ariaSnapshot = renderWebMCPToolsYaml(webmcpListing).join('\n') + '\n\n' + ariaSnapshot;
-        const incremental = snapshotTab && !tabSnapshot.modalStates.length ? this._incrementalSnapshot(snapshotTab, ariaSnapshot) : undefined;
+        // The page has no snapshot while a dialog is open.
+        const incremental = this._incrementalSnapshot(snapshotTab, tabSnapshot.modalStates.length ? undefined : ariaSnapshot);
         if (incremental?.kind === 'diff') {
           addSection('Snapshot', [incrementalSnapshotLegend, incremental.text], 'yaml', undefined, true);
         } else if (incremental?.kind === 'unchanged') {

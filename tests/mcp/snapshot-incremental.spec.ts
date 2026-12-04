@@ -15,6 +15,7 @@
  */
 
 import { test, expect, parseResponse } from './fixtures';
+import { tools } from '../../packages/playwright-core/lib/coreBundle';
 
 const legend = '# Incremental snapshot: only the changes since the previous snapshot of this page. Nodes that are not listed did not change, their refs still work.';
 
@@ -32,6 +33,18 @@ function listPage(script: string): string {
 }
 
 const pressEnter = { name: 'browser_press_key', arguments: { key: 'Enter' } };
+
+// A page with a list of 5 cards. Each card has content, so one line for a card is much shorter than the card.
+function cardsPage(script: string): string {
+  return `
+    <title>Cards</title>
+    <ul>${Array.from({ length: 5 }, (_, i) => `<li aria-label="Card ${i}"><h2>Title ${i}</h2><p>First text ${i}</p><p>Second text ${i}</p><button>Open ${i}</button></li>`).join('')}</ul>
+    <button>Action</button>
+    <script>
+      document.addEventListener('keydown', () => { ${script} });
+    </script>
+  `;
+}
 
 test('should send the full snapshot as the first snapshot of a tab', async ({ startClient, server }) => {
   server.setContent('/', listPage(''), 'text/html');
@@ -98,8 +111,8 @@ test('should mark nodes with a changed text', async ({ startClient, server }) =>
   });
 });
 
-test('should mark moved nodes', async ({ startClient, server }) => {
-  server.setContent('/', listPage(`
+test('should mark moved nodes and list their siblings in the new order', async ({ startClient, server }) => {
+  server.setContent('/', cardsPage(`
     const list = document.querySelector('ul');
     list.appendChild(list.firstElementChild);
   `), 'text/html');
@@ -107,7 +120,45 @@ test('should mark moved nodes', async ({ startClient, server }) => {
   await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
 
   expect(await client.callTool(pressEnter)).toHaveResponse({
-    inlineSnapshot: expect.stringMatching(/\n  - list \[ref=e2\]:\n    - <moved> listitem \[ref=e3\]: Item 0$/),
+    inlineSnapshot: expect.stringMatching(new RegExp(`^${escapeRegExp(legend)}
+- generic.* \\[ref=e1\\]:
+  - list \\[ref=e2\\]:
+    - listitem "Card 1" \\[ref=e8\\]:
+    - listitem "Card 2" \\[ref=e13\\]:
+    - listitem "Card 3" \\[ref=e18\\]:
+    - listitem "Card 4" \\[ref=e23\\]:
+    - <moved> listitem "Card 0" \\[ref=e3\\]:$`)),
+  });
+});
+
+test('should list reordered nodes without refs in the new order', async ({ startClient, server }) => {
+  // Elements that do not receive pointer events have no refs.
+  server.setContent('/', `<style>body { pointer-events: none; }</style>` + listPage(`
+    const group = document.querySelector('[role=group]');
+    group.appendChild(group.firstElementChild);
+  `) + `<div role="group" aria-label="Pair"><button>a</button><button>b</button></div>`, 'text/html');
+  const { client } = await startClient({ args: ['--snapshot-mode=incremental'] });
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+
+  expect(await client.callTool(pressEnter)).toHaveResponse({
+    inlineSnapshot: expect.stringMatching(/\n  - group "Pair":\n    - <moved> button "b"\n    - button "a"$/),
+  });
+});
+
+test('should list a removed node at the place where it was', async ({ startClient, server }) => {
+  server.setContent('/', listPage(`
+    const group = document.querySelector('[role=group]');
+    group.children[1].remove();
+    const button = document.createElement('button');
+    button.textContent = 'x';
+    group.appendChild(button);
+  `) + `<div role="group" aria-label="Group"><button>a</button><button>b</button><button>c</button></div>`, 'text/html');
+  const { client } = await startClient({ args: ['--snapshot-mode=incremental'] });
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+
+  // The removed node was before "c", so it is before the node that was added after "c".
+  expect(await client.callTool(pressEnter)).toHaveResponse({
+    inlineSnapshot: expect.stringMatching(/\n  - group "Group" \[ref=e24\]:\n    - <removed> button "b" \[ref=e26\]\n    - <added> button "x" \[ref=e28\]$/),
   });
 });
 
@@ -235,16 +286,106 @@ test('should compare with the snapshot from browser_snapshot', async ({ startCli
   expect(inlineSnapshot).not.toContain('Updated');
 });
 
-test('should not compare with a partial snapshot from browser_snapshot', async ({ startClient, server }) => {
+const otherViews = [
+  { name: 'a part of the page', arguments: { target: 'e2' } },
+  { name: 'a limited depth', arguments: { depth: 3 } },
+  { name: 'the json form', arguments: { _meta: { json: true } } },
+];
+for (const view of otherViews) {
+  test(`should send the full snapshot after a snapshot of ${view.name}`, async ({ startClient, server }) => {
+    server.setContent('/', listPage(''), 'text/html');
+    const { client } = await startClient({ args: ['--snapshot-mode=incremental'] });
+    await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+
+    // The client receives the new text in a snapshot that is not the snapshot of the whole page.
+    await client.callTool({
+      name: 'browser_evaluate',
+      arguments: { function: `() => { document.querySelectorAll('li')[5].textContent = 'Updated'; }` },
+    });
+    const viewResponse = await client.callTool({ name: 'browser_snapshot', arguments: view.arguments });
+    expect((viewResponse.content as any)[0].text).toContain('Updated');
+
+    // The page goes back to the text of the first snapshot.
+    await client.callTool({
+      name: 'browser_evaluate',
+      arguments: { function: `() => { document.querySelectorAll('li')[5].textContent = 'Item 5'; }` },
+    });
+    const response = await client.callTool(pressEnter);
+    expect(response).toHaveResponse({
+      snapshot: expect.stringContaining('- listitem [ref=e8]: Item 5'),
+      inlineSnapshot: undefined,
+    });
+  });
+}
+
+test('should send the full snapshot after a dialog', async ({ startClient, server }) => {
+  // Only the first key press changes the page and opens the dialog.
   server.setContent('/', listPage(`
+    if (window.dialogShown)
+      return;
+    window.dialogShown = true;
     document.querySelectorAll('li')[5].textContent = 'Updated';
+    setTimeout(() => alert('Alert'), 0);
   `), 'text/html');
   const { client } = await startClient({ args: ['--snapshot-mode=incremental'] });
   await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
-  await client.callTool({ name: 'browser_snapshot', arguments: { target: 'e23' } });
+
+  // The page has no snapshot while the dialog is open.
+  expect(await client.callTool(pressEnter)).toHaveResponse({
+    modalState: `- ["alert" dialog with message "Alert"]: can be handled by browser_handle_dialog`,
+    inlineSnapshot: undefined,
+  });
+  await client.callTool({ name: 'browser_handle_dialog', arguments: { accept: true } });
 
   expect(await client.callTool(pressEnter)).toHaveResponse({
-    inlineSnapshot: expect.stringMatching(/\n  - list \[ref=e2\]:\n    - <changed> listitem \[ref=e8\]: Updated$/),
+    modalState: undefined,
+    snapshot: expect.stringContaining('- listitem [ref=e8]: Updated'),
+    inlineSnapshot: undefined,
+  });
+});
+
+test('should send the full snapshot when the snapshots can not be compared', async () => {
+  // Playwright does not make a snapshot of a page that is this deep in a test,
+  // so the snapshot text is made here. The comparison refuses a tree of more than 500 levels.
+  const deepSnapshot = (button: string) => [
+    ...Array.from({ length: 600 }, (_, level) => `${'  '.repeat(level)}- list:`),
+    `${'  '.repeat(600)}- listitem: Leaf`,
+    `- ${button}`,
+  ].join('\n');
+  const tracker = new tools.SnapshotTracker();
+  expect(tracker.update(deepSnapshot('button "Action"'))).toEqual({ kind: 'full' });
+  // The only change is one line at the top level.
+  expect(tracker.update(deepSnapshot('button "Action" [disabled]'))).toEqual({ kind: 'full' });
+});
+
+test('should send the changes inside an iframe', async ({ startClient, server }) => {
+  // The button keeps its ref, because its role and its name stay the same.
+  server.setContent('/frame', `<button onclick="this.setAttribute('aria-pressed', 'true')">Inner</button>`, 'text/html');
+  server.setContent('/', listPage('') + `<iframe src="/frame"></iframe>`, 'text/html');
+  const { client } = await startClient({ args: ['--snapshot-mode=incremental'] });
+  expect(await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } })).toHaveResponse({
+    snapshot: expect.stringContaining('- button "Inner" [ref=f1e2]'),
+  });
+
+  expect(await client.callTool({
+    name: 'browser_click',
+    arguments: { element: 'Inner button', target: 'f1e2' },
+  })).toHaveResponse({
+    inlineSnapshot: expect.stringMatching(/\n  - <changed> iframe \[active\] \[ref=e24\]:\n    - <changed> button "Inner" \[active\] \[pressed\] \[ref=f1e2\]$/),
+  });
+});
+
+test('should keep the boxes in the incremental snapshot', async ({ startClient, server }) => {
+  server.setContent('/', listPage(`
+    document.querySelectorAll('li')[5].textContent = 'Updated';
+  `), 'text/html');
+  const { client } = await startClient({ args: ['--snapshot-mode=incremental', '--snapshot-boxes'] });
+  expect(await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } })).toHaveResponse({
+    snapshot: expect.stringMatching(/- listitem \[ref=e8\] \[box=[\d,]+\]: Item 5/),
+  });
+
+  expect(await client.callTool(pressEnter)).toHaveResponse({
+    inlineSnapshot: expect.stringMatching(/\n  - list \[ref=e2\] \[box=[\d,]+\]:\n    - <changed> listitem \[ref=e8\] \[box=[\d,]+\]: Updated$/),
   });
 });
 
@@ -272,11 +413,16 @@ test('should resolve a ref of an added node', async ({ startClient, server }) =>
 test('should resolve a ref of a node that is not in the incremental snapshot', async ({ startClient, server }) => {
   server.setContent('/', listPage(`
     document.querySelectorAll('li')[5].textContent = 'Updated';
+    document.querySelector('button').onclick = event => event.target.setAttribute('aria-pressed', 'true');
   `), 'text/html');
   const { client } = await startClient({ args: ['--snapshot-mode=incremental'] });
   await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
-  expect(await client.callTool(pressEnter)).not.toHaveResponse({
-    inlineSnapshot: expect.stringContaining('button "Action"'),
+  // The whole incremental snapshot, it has no line for the button.
+  expect(await client.callTool(pressEnter)).toHaveResponse({
+    inlineSnapshot: expect.stringMatching(new RegExp(`^${escapeRegExp(legend)}
+- generic.* \\[ref=e1\\]:
+  - list \\[ref=e2\\]:
+    - <changed> listitem \\[ref=e8\\]: Updated$`)),
   });
 
   expect(await client.callTool({
@@ -284,6 +430,7 @@ test('should resolve a ref of a node that is not in the incremental snapshot', a
     arguments: { element: 'Action button', target: 'e23' },
   })).toHaveResponse({
     code: `await page.getByRole('button', { name: 'Action' }).click();`,
+    inlineSnapshot: expect.stringContaining('- <changed> button "Action" [active] [pressed] [ref=e23]'),
   });
 });
 
