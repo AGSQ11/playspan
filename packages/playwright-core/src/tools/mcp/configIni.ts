@@ -170,6 +170,7 @@ const longhandTypes: Record<string, LonghandType> = {
   'outputDir': 'string',
   'outputMaxSize': 'number',
   'maxResponseSize': 'number',
+  'markUntrusted': 'boolean',
   'imageResponses': 'string',
   'filePaths': 'string',
   'allowUnrestrictedFileAccess': 'boolean',

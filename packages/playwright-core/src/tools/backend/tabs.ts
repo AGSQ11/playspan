@@ -63,7 +63,7 @@ const browserTabs = defineTool({
     }
     const tabHeaders = await Promise.all(context.tabs().map(tab => tab.headerSnapshot()));
     const result = renderTabsMarkdown(tabHeaders);
-    response.addTextResult(result.join('\n'));
+    response.addTextResult(tabHeaders.length ? response.markUntrusted(result.join('\n')) : result.join('\n'));
   },
 });
 

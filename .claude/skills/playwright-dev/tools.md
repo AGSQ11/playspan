@@ -72,6 +72,8 @@ export default [myTool];
 - `response.setIncludeFullSnapshot(filename?)` — force full snapshot
 - `response.addResult(title, data, fileTemplate)` — add file result
 - `response.registerImageResult(data, 'png'|'jpeg')` — add image
+- `response.markUntrusted(text)` — wrap text that comes from the web page in an untrusted-data notice before you add it, for example `response.addTextResult(response.markUntrusted(text))`; returns the text as is unless `--mark-untrusted` is set
+- `response.addResult(title, data, fileTemplate, { untrusted: true })` — the same for a result that can go to a file
 
 **Context tool example** (for browser-context-level operations):
 

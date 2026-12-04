@@ -63,6 +63,7 @@ export type CLIOptions = {
   isolated?: boolean;
   idleTimeout?: number;
   imageResponses?: 'allow' | 'omit' | 'only';
+  markUntrusted?: boolean;
   maxResponseSize?: number;
   mobile?: boolean;
   sandbox?: boolean;
@@ -430,6 +431,7 @@ function configFromCLIOptions(cliOptions: CLIOptions): Config & { configFile?: s
     outputDir: cliOptions.outputDir,
     outputMaxSize: cliOptions.outputMaxSize,
     maxResponseSize: cliOptions.maxResponseSize,
+    markUntrusted: cliOptions.markUntrusted,
     imageResponses: cliOptions.imageResponses,
     filePaths: cliOptions.filePaths,
     testIdAttribute: cliOptions.testIdAttribute,
@@ -495,6 +497,7 @@ export function configFromEnv(env?: NodeJS.ProcessEnv): Config & { configFile?: 
   options.isolated = envToBoolean(e.PLAYWRIGHT_MCP_ISOLATED);
   if (e.PLAYWRIGHT_MCP_IMAGE_RESPONSES)
     options.imageResponses = enumParser<'allow' | 'omit' | 'only'>('--image-responses', ['allow', 'omit', 'only'], e.PLAYWRIGHT_MCP_IMAGE_RESPONSES);
+  options.markUntrusted = envToBoolean(e.PLAYWRIGHT_MCP_MARK_UNTRUSTED);
   options.maxResponseSize = numberParser(e.PLAYWRIGHT_MCP_MAX_RESPONSE_SIZE);
   options.mobile = envToBoolean(e.PLAYWRIGHT_MCP_MOBILE);
   options.sandbox = envToBoolean(e.PLAYWRIGHT_MCP_SANDBOX);

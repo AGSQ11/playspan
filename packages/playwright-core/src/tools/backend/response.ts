@@ -22,6 +22,7 @@ import { actionInContext, codeframeForLanguage, renderCode, substituteSecrets } 
 import { renderModalStates } from './tab';
 import { renderWebMCPToolsYaml, webmcpToolsJSON } from './webmcp';
 import { incrementalSnapshotLegend, unchangedSnapshotMessage } from './snapshotDiff';
+import { UntrustedMarker, untrustedFileNote } from './untrusted';
 
 import { isSuitableOutputDirectory, outputDir as resolveOutputDir } from './context';
 
@@ -48,6 +49,8 @@ type Section = {
   key?: string; // Property name in the json output, defaults to the lower-cased title.
   content: SectionContent;
   isError?: boolean;
+  // The content comes from the web page.
+  untrusted?: boolean;
   codeframe?: 'yaml' | 'js' | 'json' | 'python' | 'java' | 'csharp';
 };
 
@@ -71,6 +74,8 @@ export class Response {
   private _raw: boolean;
   private _json: boolean;
   private _writtenFiles = new Set<string>();
+  // Set when the content of the web page is marked as untrusted in this response.
+  private _untrustedMarker: UntrustedMarker | undefined;
 
   constructor(context: Context, toolName: string, toolArgs: Record<string, any>, options?: { relativeTo?: string, raw?: boolean, json?: boolean, commandName?: string }) {
     this._context = context;
@@ -80,6 +85,18 @@ export class Response {
     this._clientWorkspace = options?.relativeTo ?? context.options.cwd;
     this._json = options?.json ?? false;
     this._raw = this._json || (options?.raw ?? false);
+    // The raw and json outputs are for programs, they have no marks.
+    if (context.config.markUntrusted && !this._raw)
+      this._untrustedMarker = new UntrustedMarker();
+  }
+
+  /**
+   * Marks text that comes from the web page as untrusted data, for example
+   * `response.addTextResult(response.markUntrusted(text))`.
+   * Returns the text as is unless the marks are on.
+   */
+  markUntrusted(text: string): string {
+    return this._untrustedMarker ? this._untrustedMarker.wrap(text) : text;
   }
 
   private _printablePath(fileName: string): string {
@@ -113,12 +130,15 @@ export class Response {
     this._results.push(text);
   }
 
-  async addResult(title: string, data: Buffer | string, file: FilenameTemplate) {
+  // Pass `untrusted` when the data comes from the web page.
+  async addResult(title: string, data: Buffer | string, file: FilenameTemplate, options: { untrusted?: boolean } = {}) {
     if (file.suggestedFilename || typeof data !== 'string') {
       const resolvedFile = await this.resolveClientOutputFile(file, title);
       await this.addFileResult(resolvedFile, data);
+      if (options.untrusted && this._untrustedMarker)
+        this.addTextResult(untrustedFileNote);
     } else {
-      this.addTextResult(data);
+      this.addTextResult(options.untrusted ? this.markUntrusted(data) : data);
     }
   }
 
@@ -208,12 +228,17 @@ export class Response {
         if (!lines.length)
           continue;
         if (!this._raw) {
+          const untrustedMarker = section.untrusted ? this._untrustedMarker : undefined;
           text.push(`### ${section.title}`);
+          if (untrustedMarker)
+            text.push(untrustedMarker.begin());
           if (section.codeframe)
             text.push(`\`\`\`${section.codeframe}`);
           text.push(...lines);
           if (section.codeframe)
             text.push('```');
+          if (untrustedMarker)
+            text.push(untrustedMarker.end());
         } else {
           text.push(...lines);
         }
@@ -270,6 +295,8 @@ export class Response {
     // Do not leave a code block open.
     if (head.split('\n').filter(line => line.startsWith('```')).length % 2)
       head += '\n```';
+    if (this._untrustedMarker)
+      head = this._untrustedMarker.close(head);
     return [head, '### Response truncated', `- ${size}`, resolvedFile.printableLink, `- ${hint}`].join('\n');
   }
 
@@ -306,8 +333,8 @@ export class Response {
 
   private async _build(): Promise<Section[]> {
     const sections: Section[] = [];
-    const addSection = (title: string, content: SectionContent, codeframe?: Section['codeframe'], key?: string) => {
-      const section = { title, key, content, isError: title === 'Error', codeframe };
+    const addSection = (title: string, content: SectionContent, codeframe?: Section['codeframe'], key?: string, untrusted?: boolean) => {
+      const section = { title, key, content, isError: title === 'Error', codeframe, untrusted };
       sections.push(section);
       return content;
     };
@@ -335,10 +362,10 @@ export class Response {
     const tabHeaders = await Promise.all(this._context.tabs().map(tab => tab.headerSnapshot()));
     if (this._includeSnapshot !== 'none' || tabHeaders.some(header => header.changed)) {
       if (tabHeaders.length !== 1)
-        addSection('Open tabs', renderTabsMarkdown(tabHeaders));
+        addSection('Open tabs', renderTabsMarkdown(tabHeaders), undefined, undefined, tabHeaders.length > 0);
       const currentTab = tabHeaders.find(h => h.current) ?? tabHeaders[0];
       if (currentTab) {
-        addSection('Page', renderTabMarkdown(currentTab));
+        addSection('Page', renderTabMarkdown(currentTab), undefined, undefined, true);
       } else if (this._includeSnapshot !== 'none' && !this._errors.length) {
         const error = ['No open tabs. The page was closed before a snapshot could be captured.'];
         if (this._context.config.extension)
@@ -349,7 +376,7 @@ export class Response {
 
     // Handle modal states.
     if (tabSnapshot?.modalStates.length)
-      addSection('Modal state', renderModalStates(this._context.config, tabSnapshot.modalStates));
+      addSection('Modal state', renderModalStates(this._context.config, tabSnapshot.modalStates), undefined, undefined, tabSnapshot.modalStates.some(state => state.type === 'dialog'));
 
     // Handle tab snapshot and WebMCP tools.
     if (tabSnapshot && this._includeSnapshot !== 'none') {
@@ -364,16 +391,16 @@ export class Response {
           ariaSnapshot = renderWebMCPToolsYaml(webmcpListing).join('\n') + '\n\n' + ariaSnapshot;
         const incremental = snapshotTab && !tabSnapshot.modalStates.length ? this._incrementalSnapshot(snapshotTab, ariaSnapshot) : undefined;
         if (incremental?.kind === 'diff') {
-          addSection('Snapshot', [incrementalSnapshotLegend, incremental.text], 'yaml');
+          addSection('Snapshot', [incrementalSnapshotLegend, incremental.text], 'yaml', undefined, true);
         } else if (incremental?.kind === 'unchanged') {
           addSection('Snapshot', [unchangedSnapshotMessage]);
         } else if (snapshotToFile) {
           const suggestedFilename = this._includeSnapshotFileName === '<auto>' ? undefined : this._includeSnapshotFileName;
           const resolvedFile = await this.resolveClientOutputFile({ prefix: 'page', ext: 'yml', suggestedFilename }, 'Snapshot');
           await this._writeFile(resolvedFile, ariaSnapshot);
-          addSection('Snapshot', [resolvedFile.printableLink]);
+          addSection('Snapshot', [resolvedFile.printableLink, ...(this._untrustedMarker ? [untrustedFileNote] : [])]);
         } else {
-          addSection('Snapshot', [ariaSnapshot], 'yaml');
+          addSection('Snapshot', [ariaSnapshot], 'yaml', undefined, true);
         }
       }
     }
@@ -391,7 +418,7 @@ export class Response {
       }
     }
     if (text.length)
-      addSection('Events', text);
+      addSection('Events', text, undefined, undefined, true);
 
     const pausedDetails = this._context.debugger().pausedDetails();
     if (pausedDetails) {

@@ -227,6 +227,13 @@ export type Config = {
    */
   maxResponseSize?: number;
 
+  /**
+   * Whether to mark the parts of a tool response that come from the web page, for example the page
+   * snapshot, console messages and evaluation results, as untrusted data that is never instructions.
+   * Like `secrets`, it is a convenience and not a security feature.
+   */
+  markUntrusted?: boolean;
+
   console?: {
     /**
      * The level of console messages to return. Each level includes the messages of more severe levels. Defaults to "info".

@@ -54,6 +54,7 @@ export type ContextConfig = {
   outputDir?: string;
   outputMaxSize?: number;
   maxResponseSize?: number;
+  markUntrusted?: boolean;
   saveSession?: boolean;
   secrets?: Record<string, string>;
   redactUrlParams?: string[];
