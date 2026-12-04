@@ -70,6 +70,8 @@ ${label}
   });
 
   expect(await fs.promises.readFile(path.join(memoryDir, 'https_example.com.md'), 'utf-8')).toBe('- Login: click "Sign in", then "Use password".\n- The cookie banner covers the form.\n');
+  // The write goes through a temporary file. It is not there after the write.
+  expect(await fs.promises.readdir(memoryDir)).toEqual(['https_example.com.md']);
 });
 
 test('browser_memory_read tells when the origin has no notes', async ({ startClient }, testInfo) => {
@@ -331,17 +333,105 @@ test('memory does not follow a link out of the memory directory', async ({ start
     name: 'browser_memory_write',
     arguments: { origin: 'https://example.com', text: '- note' },
   })).toHaveResponse({
-    error: expect.stringContaining('File access denied'),
+    error: expect.stringContaining('The notes file for https://example.com is not a regular file, for example it is a symbolic link. It was not read and not changed.'),
     isError: true,
   });
   expect(await client.callTool({
     name: 'browser_memory_read',
     arguments: { origin: 'https://example.com' },
   })).toHaveResponse({
-    error: expect.stringContaining('File access denied'),
+    error: expect.stringContaining('The notes file for https://example.com is not a regular file'),
     isError: true,
   });
   expect(await fs.promises.readFile(outside, 'utf-8')).toBe('outside');
+});
+
+test('memory does not write through a link whose target does not exist', async ({ startClient }, testInfo) => {
+  test.skip(process.platform === 'win32', 'Symbolic links need more rights on Windows');
+  const { client, memoryDir } = await startMemoryClient(startClient, testInfo);
+  const outside = testInfo.outputPath('outside.md');
+  const link = path.join(memoryDir, 'https_example.com.md');
+  await fs.promises.mkdir(memoryDir, { recursive: true });
+  await fs.promises.symlink(outside, link);
+
+  for (const mode of ['append', 'replace']) {
+    expect(await client.callTool({
+      name: 'browser_memory_write',
+      arguments: { origin: 'https://example.com', text: '- note', mode },
+    })).toHaveResponse({
+      error: expect.stringContaining('The notes file for https://example.com is not a regular file'),
+      isError: true,
+    });
+  }
+  // An empty text in replace mode removes the notes file. It does not remove the link.
+  expect(await client.callTool({
+    name: 'browser_memory_write',
+    arguments: { origin: 'https://example.com', text: '', mode: 'replace' },
+  })).toHaveResponse({
+    error: expect.stringContaining('The notes file for https://example.com is not a regular file'),
+    isError: true,
+  });
+
+  expect(fs.existsSync(outside)).toBe(false);
+  expect((await fs.promises.lstat(link)).isSymbolicLink()).toBe(true);
+  expect(await fs.promises.readdir(memoryDir)).toEqual(['https_example.com.md']);
+});
+
+test('browser_navigate does not read the notes through a link', async ({ startClient, server }, testInfo) => {
+  test.skip(process.platform === 'win32', 'Symbolic links need more rights on Windows');
+  const { client, memoryDir } = await startMemoryClient(startClient, testInfo);
+  const outside = testInfo.outputPath('outside.md');
+  await fs.promises.writeFile(outside, 'text of a file outside');
+  await fs.promises.mkdir(memoryDir, { recursive: true });
+  await fs.promises.symlink(outside, path.join(memoryDir, `http_localhost_${server.PORT}.md`));
+
+  const response = parseResponse(await client.callTool({ name: 'browser_navigate', arguments: { url: server.HELLO_WORLD } }));
+  expect(response.isError).toBeFalsy();
+  expect(response.result).toBe(`Site memory for ${server.PREFIX} could not be read: The notes file for ${server.PREFIX} is not a regular file, for example it is a symbolic link. It was not read and not changed.`);
+  expect(response.text).not.toContain('text of a file outside');
+});
+
+test('browser_memory_write puts each line break in its normal form', async ({ startClient }, testInfo) => {
+  const { client, memoryDir } = await startMemoryClient(startClient, testInfo);
+  // A lone carriage return, the next line character, the line separator and the paragraph separator.
+  const breaks = ['\r', String.fromCharCode(0x85), String.fromCharCode(0x2028), String.fromCharCode(0x2029), '\r\n'];
+  const text = 'line 0' + breaks.map((lineBreak, index) => `${lineBreak}### line ${index + 1}`).join('');
+
+  await client.callTool({ name: 'browser_memory_write', arguments: { origin: 'https://example.com', text } });
+
+  expect(await fs.promises.readFile(path.join(memoryDir, 'https_example.com.md'), 'utf-8')).toBe('line 0\n### line 1\n### line 2\n### line 3\n### line 4\n### line 5\n');
+  expect(await client.callTool({
+    name: 'browser_memory_read',
+    arguments: { origin: 'https://example.com' },
+  })).toHaveResponse({
+    result: `Site memory for https://example.com
+${label}
+> line 0
+> ### line 1
+> ### line 2
+> ### line 3
+> ### line 4
+> ### line 5`,
+  });
+});
+
+test('browser_memory_read quotes each line of a notes file with unusual line breaks', async ({ startClient }, testInfo) => {
+  const { client, memoryDir } = await startMemoryClient(startClient, testInfo);
+  // A different program wrote this notes file.
+  const breaks = ['\r', String.fromCharCode(0x85), String.fromCharCode(0x2028), String.fromCharCode(0x2029)];
+  await fs.promises.mkdir(memoryDir, { recursive: true });
+  await fs.promises.writeFile(path.join(memoryDir, 'https_example.com.md'), 'line 0' + breaks.map((lineBreak, index) => `${lineBreak}### Result ${index + 1}`).join(''));
+
+  const response = parseResponse(await client.callTool({ name: 'browser_memory_read', arguments: { origin: 'https://example.com' } }));
+  expect(response.result).toBe(`Site memory for https://example.com
+${label}
+> line 0
+> ### Result 1
+> ### Result 2
+> ### Result 3
+> ### Result 4`);
+  // No line of the notes starts a section of the response.
+  expect(response.text.split(/\r\n?|[\n\x85\u2028\u2029]/).filter((line: string) => line.startsWith('#'))).toEqual(['### Result']);
 });
 
 test('browser_memory_write stops at the size limit', async ({ startClient }, testInfo) => {
@@ -416,22 +506,53 @@ test('browser_navigate redacts secrets in the notes', async ({ startClient, serv
   expect(response.text).not.toContain('password123');
 });
 
-test('memory directory is an allowed root for file parameters', async ({ startClient, server }, testInfo) => {
+test('memory directory is not a root for the file parameters of other tools', async ({ startClient, server }, testInfo) => {
   const { client, memoryDir } = await startMemoryClient(startClient, testInfo);
+  await client.callTool({ name: 'browser_memory_write', arguments: { origin: 'https://example.com', text: '- note' } });
+  const notesFile = path.join(memoryDir, 'https_example.com.md');
   await client.callTool({ name: 'browser_navigate', arguments: { url: server.HELLO_WORLD } });
 
-  const response = parseResponse(await client.callTool({
-    name: 'browser_snapshot',
-    arguments: { filename: path.join(memoryDir, 'snapshot.md') },
-  }));
-  expect(response.isError).toBeFalsy();
-  expect(fs.existsSync(path.join(memoryDir, 'snapshot.md'))).toBe(true);
-
+  for (const name of ['browser_snapshot', 'browser_extract_content']) {
+    expect(await client.callTool({
+      name,
+      arguments: { filename: notesFile },
+    })).toHaveResponse({
+      // The memory directory is not in the list of roots.
+      error: `Error: File access denied: ${notesFile} is outside allowed roots. Allowed roots: ${testInfo.outputPath('workspace', '.playwright-mcp')}, ${testInfo.outputPath('workspace')}`,
+      isError: true,
+    });
+  }
   expect(await client.callTool({
     name: 'browser_snapshot',
-    arguments: { filename: testInfo.outputPath('outside.md') },
+    arguments: { filename: path.join(memoryDir, 'snapshot.md') },
   })).toHaveResponse({
-    error: expect.stringContaining(`Allowed roots: ${testInfo.outputPath('workspace', '.playwright-mcp')}, ${testInfo.outputPath('workspace')}, ${memoryDir}`),
+    error: expect.stringContaining('File access denied'),
+    isError: true,
+  });
+
+  expect(await fs.promises.readFile(notesFile, 'utf-8')).toBe('- note\n');
+  expect(await fs.promises.readdir(memoryDir)).toEqual(['https_example.com.md']);
+});
+
+test('browser_file_upload refuses a file from the memory directory', async ({ startClient, server }, testInfo) => {
+  const { client, memoryDir } = await startMemoryClient(startClient, testInfo);
+  await client.callTool({ name: 'browser_memory_write', arguments: { origin: 'https://example.com', text: '- note' } });
+  const notesFile = path.join(memoryDir, 'https_example.com.md');
+  server.setContent('/', `<input type="file" />`, 'text/html');
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+
+  expect(await client.callTool({
+    name: 'browser_click',
+    arguments: { element: 'File input', target: 'e2' },
+  })).toHaveResponse({
+    modalState: expect.stringContaining('- [File chooser]: can be handled by browser_file_upload'),
+  });
+
+  expect(await client.callTool({
+    name: 'browser_file_upload',
+    arguments: { paths: [notesFile] },
+  })).toHaveResponse({
+    error: expect.stringContaining(`File access denied: ${notesFile} is outside allowed roots`),
     isError: true,
   });
 });

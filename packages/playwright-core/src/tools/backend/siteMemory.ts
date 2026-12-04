@@ -18,10 +18,6 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
-import { isPathInside, resolveSymlinks } from '@utils/fileUtils';
-
-import { memoryFile } from './context';
-
 import type { Context } from './context';
 import type { Response } from './response';
 
@@ -69,26 +65,51 @@ export function siteMemoryFileName(origin: string): string {
   return name + '.md';
 }
 
+// All line breaks become "\n", so that each line of the notes is one line everywhere.
+const lineBreaks = /\r\n?|[\v\f\u0085\u2028\u2029]/g;
+
+// The memory directory is not a root of the general file access rules: only the memory tools use it.
+// They make the file name from the origin, so the file is always directly in the memory directory.
+// A symbolic link at that place is refused, also a link whose target does not exist: a read or
+// a write through it would go to a file outside of the directory.
 async function siteMemoryFile(context: Context, origin: string): Promise<string> {
-  const file = await memoryFile(context.options, siteMemoryFileName(origin));
-  // The name comes from the origin, so the file is always directly in the memory directory.
-  // A symbolic link in that directory must not move it to a different place.
-  const dir = path.dirname(file);
-  const [realDir, realFile] = await Promise.all([resolveSymlinks(dir), resolveSymlinks(file)]);
-  if (realFile === realDir || !isPathInside(realDir, realFile))
+  if (!context.config.memoryDir)
+    throw new Error('Site memory is off. Start the server with --memory-dir to turn it on.');
+  const dir = path.resolve(context.config.memoryDir);
+  const name = siteMemoryFileName(origin);
+  const file = path.join(dir, name);
+  if (path.dirname(file) !== dir || path.basename(file) !== name)
     throw new Error(`The notes file for ${origin} is outside of the memory directory.`);
+  const stat = await fs.promises.lstat(file).catch(error => {
+    if (error.code === 'ENOENT')
+      return undefined;
+    throw error;
+  });
+  if (stat && !stat.isFile())
+    throw new Error(`The notes file for ${origin} is not a regular file, for example it is a symbolic link. It was not read and not changed.`);
   return file;
 }
 
 // Returns undefined when the origin has no notes.
 export async function readSiteMemory(context: Context, origin: string): Promise<string | undefined> {
   const file = await siteMemoryFile(context, origin);
-  const notes = await fs.promises.readFile(file, 'utf-8').catch(error => {
+  // Do not follow a link that came after the check above, where the platform can refuse it.
+  const handle = await fs.promises.open(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)).catch(error => {
     if (error.code === 'ENOENT')
       return undefined;
+    if (error.code === 'ELOOP')
+      throw new Error(`The notes file for ${origin} is a symbolic link. It was not read.`);
     throw error;
   });
-  return notes?.trim() ? notes.trimEnd() : undefined;
+  if (!handle)
+    return undefined;
+  let notes: string;
+  try {
+    notes = await handle.readFile('utf-8');
+  } finally {
+    await handle.close();
+  }
+  return notes.trim() ? notes.replace(lineBreaks, '\n').trimEnd() : undefined;
 }
 
 export type SiteMemoryWriteResult = { bytes: number, removed: boolean };
@@ -96,7 +117,7 @@ export type SiteMemoryWriteResult = { bytes: number, removed: boolean };
 export async function writeSiteMemory(context: Context, origin: string, text: string, mode: 'append' | 'replace'): Promise<SiteMemoryWriteResult> {
   const file = await siteMemoryFile(context, origin);
   // Secrets do not go to the disk, the same as for the other files that the tools write.
-  const notes = context.redactSecrets(text).replace(/\r\n?/g, '\n').trimEnd();
+  const notes = context.redactSecrets(text).replace(lineBreaks, '\n').trimEnd();
   if (!notes.trim()) {
     if (mode !== 'replace')
       throw new Error('The text is empty, nothing was written.');
@@ -111,7 +132,16 @@ export async function writeSiteMemory(context: Context, origin: string, text: st
     throw new Error(`The notes for ${origin} would be ${bytes} bytes, the limit is ${maxSiteMemoryBytes} bytes for each origin. Nothing was written. ${advice}`);
   }
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
-  await fs.promises.writeFile(file, content, 'utf-8');
+  // The content goes to a new file that then takes the place of the notes file. A rename does not
+  // follow a symbolic link at the destination, and a reader never sees a file that is half written.
+  const temporaryFile = path.join(path.dirname(file), `.${crypto.randomBytes(8).toString('hex')}.tmp`);
+  try {
+    await fs.promises.writeFile(temporaryFile, content, { encoding: 'utf-8', flag: 'wx' });
+    await fs.promises.rename(temporaryFile, file);
+  } catch (error) {
+    await fs.promises.rm(temporaryFile, { force: true }).catch(() => {});
+    throw error;
+  }
   return { bytes, removed: false };
 }
 
@@ -122,7 +152,7 @@ export function renderSiteMemory(origin: string, notes: string): string {
     notes = Buffer.from(notes, 'utf-8').subarray(0, maxSiteMemoryBytes).toString('utf-8');
     cut = `\nThe notes file is larger than ${maxSiteMemoryBytes} bytes, the end is not shown.`;
   }
-  const quoted = notes.split('\n').map(line => line ? '> ' + line : '>').join('\n');
+  const quoted = notes.replace(lineBreaks, '\n').split('\n').map(line => line ? '> ' + line : '>').join('\n');
   return `Site memory for ${origin}\n${siteMemoryLabel}\n${quoted}${cut}`;
 }
 

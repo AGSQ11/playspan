@@ -60,7 +60,7 @@ const memoryWrite = defineTool({
   schema: {
     name: 'browser_memory_write',
     title: 'Write site notes',
-    description: `Save notes about a site for later runs: facts that are costly to find again, for example the login flow, which control works, and known traps. Each origin has its own notes, as markdown text of at most ${maxSiteMemoryBytes} bytes. Do not save passwords or other secrets.`,
+    description: `Save notes about a site for later runs: facts that are costly to find again, for example the login flow, which control works, and known traps. Each origin has its own notes, as markdown text of at most ${maxSiteMemoryBytes} bytes. Do not save passwords or other secrets. Two servers that write the notes of the same origin at the same time can lose one of the writes.`,
     inputSchema: z.object({
       text: z.string().describe('The notes, as markdown text. With mode "replace", an empty text removes the notes of the origin.'),
       origin: originSchema,
