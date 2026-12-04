@@ -29,6 +29,7 @@ import { dedent, languageGeneratorId, secretCode } from './codegen';
 import { isInSiteMemoryDir } from './siteMemory';
 import { Tab } from './tab';
 import { otpauthSeed, totpSeedForms } from './totpSeed';
+import { Cursor } from './cursor';
 import { TraceSaver } from './saveTrace';
 import { throwIfExecutableMissing } from '../utils/browserErrors';
 
@@ -65,6 +66,8 @@ export type ContextConfig = {
   secrets?: Record<string, string>;
   redactUrlParams?: string[];
   sharedBrowserContext?: boolean;
+  showCursor?: boolean;
+  cursorDuration?: number;
   snapshot?: {
     mode?: 'full' | 'incremental' | 'none';
     boxes?: boolean;
@@ -147,6 +150,7 @@ export class Context {
     traces: (TraceInfo & { browserContext: playwrightTypes.BrowserContext })[];
   } | undefined;
   readonly traceSaver: TraceSaver | undefined;
+  readonly cursor: Cursor | undefined;
   private _disposables: Disposable[] = [];
   private _outputFiles = new Set<string>();
 
@@ -187,6 +191,8 @@ export class Context {
       this._tracing = { name: 'trace-' + Date.now(), traces: [] };
       this.traceSaver = new TraceSaver(this);
     }
+    if (this.config.showCursor)
+      this.cursor = new Cursor(this.config.cursorDuration);
     testDebug('create context');
     process.on('unhandledRejection', this._onUnhandledRejection);
   }
@@ -416,7 +422,7 @@ export class Context {
       throwIfExecutableMissing(error, 'ffmpeg', this.config.skillMode);
       throw error;
     });
-    if (cursor) {
+    if (cursor && !this.cursor) {
       // Show the cursor only, the action title is what `browser_video_show_actions` is for.
       await page.screencast.showActions({ cursor: 'pointer', duration: kCursorDuration, style: { title: 'display: none' } });
     }

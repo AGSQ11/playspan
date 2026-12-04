@@ -130,6 +130,7 @@ const videoShowActions = defineTool({
 
   handle: async (context, params, response) => {
     const tab = context.currentTabOrDie();
+    context.cursor?.release(tab.page);
     await tab.page.screencast.showActions({
       duration: params.duration,
       position: params.position,
@@ -154,6 +155,7 @@ const videoHideActions = defineTool({
   handle: async (context, params, response) => {
     const tab = context.currentTabOrDie();
     await tab.page.screencast.hideActions();
+    context.cursor?.claim(tab.page);
     response.addTextResult('Action annotations disabled.');
   },
 });

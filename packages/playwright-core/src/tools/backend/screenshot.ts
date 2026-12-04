@@ -75,9 +75,10 @@ const screenshot = defineTabTool({
     const screenshotTargetLabel = params.target ? params.element || 'element' : (params.fullPage ? 'full page' : 'viewport');
     const target = params.target ? await tab.targetLocator({ element: params.element, target: params.target }) : null;
     const labels = params.labels ? await showElementLabels(tab) : undefined;
+    const screenshotOptions = { ...options, ...tab.context.cursor?.screenshotOptions() };
     let data: Buffer;
     try {
-      data = target ? await target.locator.screenshot(options) : await tab.page.screenshot(options);
+      data = target ? await target.locator.screenshot(screenshotOptions) : await tab.page.screenshot(screenshotOptions);
     } finally {
       // The labels must not stay on the page, also when the screenshot fails.
       await labels?.dispose().catch(() => {});

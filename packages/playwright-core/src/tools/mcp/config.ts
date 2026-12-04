@@ -82,6 +82,7 @@ export type CLIOptions = {
   saveTrace?: boolean;
   secrets?: Record<string, string>;
   sharedBrowserContext?: boolean;
+  showCursor?: boolean;
   snapshotBoxes?: boolean;
   snapshotMode?: 'full' | 'incremental' | 'none';
   storageState?: string;
@@ -458,6 +459,7 @@ function configFromCLIOptions(cliOptions: CLIOptions): Config & { configFile?: s
     settleMode: cliOptions.settleMode,
     requireApproval: cliOptions.requireApproval,
     sharedBrowserContext: cliOptions.sharedBrowserContext,
+    showCursor: cliOptions.showCursor,
     snapshot: cliOptions.snapshotMode || cliOptions.snapshotBoxes !== undefined ? { mode: cliOptions.snapshotMode, boxes: cliOptions.snapshotBoxes } : undefined,
     outputDir: cliOptions.outputDir,
     memoryDir: cliOptions.memoryDir,
@@ -547,6 +549,7 @@ export function configFromEnv(env?: NodeJS.ProcessEnv): Config & { configFile?: 
   options.secrets = dotenvFileLoader(e.PLAYWRIGHT_MCP_SECRETS_FILE);
   if (e.PLAYWRIGHT_MCP_SETTLE_MODE)
     options.settleMode = enumParser<'fixed' | 'dom'>('--settle-mode', ['fixed', 'dom'], e.PLAYWRIGHT_MCP_SETTLE_MODE);
+  options.showCursor = envToBoolean(e.PLAYWRIGHT_MCP_SHOW_CURSOR);
   options.storageState = envToString(e.PLAYWRIGHT_MCP_STORAGE_STATE);
   options.testIdAttribute = envToString(e.PLAYWRIGHT_MCP_TEST_ID_ATTRIBUTE);
   options.timeoutAction = numberParser(e.PLAYWRIGHT_MCP_TIMEOUT_ACTION);

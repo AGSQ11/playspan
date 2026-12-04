@@ -84,6 +84,8 @@ export class Highlight {
     this._glassPaneElement.style.display = 'flex';
     this._glassPaneElement.style.backgroundColor = 'transparent';
     this._actionCursorElement = document.createElement('x-pw-action-cursor');
+    // The part lets a screenshot style hide the cursor.
+    this._actionCursorElement.setAttribute('part', 'action-cursor');
     this._actionCursorElement.style.visibility = 'hidden';
     this._actionCursorElement.appendChild(this._createCursorSvg(document));
     this._titleElement = document.createElement('x-pw-title');

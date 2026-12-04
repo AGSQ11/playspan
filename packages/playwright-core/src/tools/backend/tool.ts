@@ -73,6 +73,7 @@ export function defineTabTool<Input extends z.Schema>(tool: TabTool<Input>): Too
     ...tool,
     handle: async (context, params, response, signal) => {
       const tab = await context.ensureTab();
+      await context.cursor?.prepare(tab.page, tool.schema.name);
       const modalStates = tab.modalStates();
       if (tool.clearsModalState && !modalStates.some(state => state.type === tool.clearsModalState)) {
         response.addError(context.config.skillMode

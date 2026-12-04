@@ -171,6 +171,8 @@ const longhandTypes: Record<string, LonghandType> = {
   'saveVideo': 'size',
   'settleMode': 'string',
   'sharedBrowserContext': 'boolean',
+  'showCursor': 'boolean',
+  'cursorDuration': 'number',
   'outputDir': 'string',
   'memoryDir': 'string',
   'outputMaxSize': 'number',

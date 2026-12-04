@@ -191,6 +191,19 @@ export type Config = {
   saveTrace?: boolean;
 
   /**
+   * Whether to show a mouse cursor in the page for a person who watches the browser. The cursor moves to
+   * the point of each pointer action before the action starts. Screenshots of `browser_take_screenshot`
+   * do not have the cursor.
+   */
+  showCursor?: boolean;
+
+  /**
+   * Time in milliseconds that the cursor of `showCursor` takes to move to the next action point,
+   * between 80 and 400. Defaults to 250. Each pointer action starts after 1.67 times this time.
+   */
+  cursorDuration?: number;
+
+  /**
    * Whether to collect and expose the tools that a page registers through the
    * experimental WebMCP API. Enabled by default.
    */
