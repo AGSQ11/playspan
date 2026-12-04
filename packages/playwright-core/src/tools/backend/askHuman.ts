@@ -17,8 +17,14 @@
 import * as z from 'zod';
 import { defineTool } from './tool';
 import { elicit, formatTimeout } from './elicitation';
+import { cutText, escapeInvisibleCharacters, promptLine } from './promptText';
 
 export const askHumanToolName = 'browser_ask_human';
+
+// A page can make the model ask for a password. The user must know who asks, and the answer goes to the model.
+const kQuestionHeader = 'This question comes from the AI agent, not from the website and not from Playwright. Do not type passwords or other secrets here.';
+const kMaxQuestionLength = 2000;
+const kMaxChoiceLength = 200;
 
 // This tool does not use the page, so it also works while a dialog or a file chooser is open.
 const askHuman = defineTool({
@@ -36,12 +42,15 @@ const askHuman = defineTool({
   },
 
   handle: async (context, params, response, signal, client) => {
+    // The question keeps its line feeds, all text after the header is the text of the agent.
+    const question = escapeInvisibleCharacters(cutText(params.question, kMaxQuestionLength), { keepLineFeed: true });
+    const choices = params.choices?.map(choice => promptLine(choice, kMaxChoiceLength));
     const outcome = await elicit(client, {
-      message: params.question,
+      message: `${kQuestionHeader}\n\n${question}`,
       requestedSchema: {
         type: 'object',
         properties: {
-          answer: params.choices?.length ? { type: 'string', title: 'Answer', enum: params.choices } : { type: 'string', title: 'Answer' },
+          answer: choices?.length ? { type: 'string', title: 'Answer', enum: choices } : { type: 'string', title: 'Answer' },
         },
         required: ['answer'],
       },

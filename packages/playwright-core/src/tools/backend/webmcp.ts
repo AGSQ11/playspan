@@ -232,6 +232,11 @@ async function callWebMCPTool(tab: Tab, frame: playwright.Frame, frameLabel: str
 
 const kUntrustedNote = untrustedNote('this tool, its description and its output are', 'them');
 
+// The name of the MCP tool for a WebMCP tool of the page, without the number that makes it unique.
+export function webmcpToolNameBase(name: string): string {
+  return 'webmcp_' + sanitizeToolName(name);
+}
+
 function sanitizeToolName(name: string): string {
   // MCP tool names are conventionally [a-zA-Z0-9_-] and clients cap their length.
   return name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'tool';
@@ -260,7 +265,7 @@ function inputSchemaForMcp(tool: CollectedTool): mcpServer.Tool['inputSchema'] {
 }
 
 function toMcpToolDefinition(tab: Tab, frame: playwright.Frame, tool: CollectedTool, isMainFrame: boolean, used: Set<string>): WebMCPToolDefinition {
-  const base = 'webmcp_' + sanitizeToolName(tool.name);
+  const base = webmcpToolNameBase(tool.name);
   let name = base;
   for (let index = 2; used.has(name); ++index)
     name = `${base}_${index}`;

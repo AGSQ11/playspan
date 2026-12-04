@@ -212,9 +212,16 @@ export type Config = {
   /**
    * Names of the tools that run only after the user approves the call, for example `browser_click`.
    * A name that ends with `*` matches all tools with that prefix, for example `browser_cookie_*`.
-   * The server asks through MCP elicitation and shows the tool name, the arguments and the page URL.
-   * The tool does not run when the user does not approve, when there is no answer, or when the
-   * client does not support elicitation.
+   * The server asks through MCP elicitation. The request shows the tool name, the tab, the page URL and
+   * the role and name of each target element as the page has them, and then the arguments of the model.
+   * The tool does not run when the user does not approve, when there is no answer, when the page
+   * changes while the request is open, or when the client does not support elicitation.
+   *
+   * A list of some tools is not a full control. `browser_evaluate` and `browser_run_code_unsafe` run
+   * code that can do what each other tool does, and different tools can do the same action, for example
+   * `browser_click` and `browser_press_key`. To ask before each tool call, use `['browser_*', 'webmcp_*']`.
+   * `browser_ask_human` never asks for approval. The tools that a page registers through WebMCP
+   * match `webmcp_*` only, because their names are not stable.
    */
   requireApproval?: string[];
 

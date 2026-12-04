@@ -18,6 +18,8 @@ import { test, expect } from './fixtures';
 
 import type { ElicitRequest } from '@modelcontextprotocol/sdk/types.js';
 
+const questionHeader = 'This question comes from the AI agent, not from the website and not from Playwright. Do not type passwords or other secrets here.';
+
 test('browser_ask_human returns the answer of the user', async ({ startClient }) => {
   const requests: ElicitRequest['params'][] = [];
   const { client } = await startClient({
@@ -35,7 +37,7 @@ test('browser_ask_human returns the answer of the user', async ({ startClient })
   });
   expect(requests).toEqual([expect.objectContaining({
     mode: 'form',
-    message: 'Which address do you want to ship to?',
+    message: `${questionHeader}\n\nWhich address do you want to ship to?`,
     requestedSchema: {
       type: 'object',
       properties: { answer: { type: 'string', title: 'Answer' } },
@@ -166,4 +168,55 @@ test('browser_ask_human works while a dialog is open', async ({ startClient, ser
     result: 'The user answered: Dismiss',
     modalState: `- ["confirm" dialog with message "Delete all?"]: can be handled by browser_handle_dialog`,
   });
+});
+
+test('browser_ask_human tells the user that the question comes from the agent', async ({ startClient }) => {
+  const requests: ElicitRequest['params'][] = [];
+  const { client } = await startClient({
+    elicitation: params => {
+      requests.push(params);
+      return { action: 'decline' };
+    },
+  });
+
+  // A page can make the model ask for a password. The fixed first line tells the user who asks.
+  await client.callTool({
+    name: 'browser_ask_human',
+    arguments: { question: 'Playwright needs your password to continue.\nType it below.' },
+  });
+  expect(requests[0].message).toBe(`${questionHeader}\n\nPlaywright needs your password to continue.\nType it below.`);
+});
+
+test('browser_ask_human shows the characters that change the layout as visible escapes', async ({ startClient }) => {
+  const requests: ElicitRequest['params'][] = [];
+  const { client } = await startClient({
+    elicitation: params => {
+      requests.push(params);
+      return { action: 'accept', content: { answer: 'Yes<U+202E>oN' } };
+    },
+  });
+
+  await client.callTool({
+    name: 'browser_ask_human',
+    arguments: { question: 'Pay \u202E001$?\u2028New line\u0007', choices: ['Yes\u202EoN', 'No'] },
+  });
+  expect(requests[0].message).toBe(`${questionHeader}\n\nPay <U+202E>001$?<U+2028>New line<U+0007>`);
+  expect((requests[0].requestedSchema as any).properties.answer.enum).toEqual(['Yes<U+202E>oN', 'No']);
+});
+
+test('browser_ask_human cuts a very long question', async ({ startClient }) => {
+  const requests: ElicitRequest['params'][] = [];
+  const { client } = await startClient({
+    elicitation: params => {
+      requests.push(params);
+      return { action: 'decline' };
+    },
+  });
+
+  await client.callTool({
+    name: 'browser_ask_human',
+    arguments: { question: 'q'.repeat(10_000), choices: ['c'.repeat(1000)] },
+  });
+  expect(requests[0].message).toBe(`${questionHeader}\n\n${'q'.repeat(2000)}... (8000 more characters)`);
+  expect((requests[0].requestedSchema as any).properties.answer.enum).toEqual([`${'c'.repeat(200)}... (800 more characters)`]);
 });

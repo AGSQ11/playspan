@@ -127,8 +127,8 @@ export class BrowserBackend extends EventEmitter<{ disconnected: [], dynamictool
 
     // The approval gate. Each tool call passes through here, so no tool can skip it.
     // The ask tool is the way to reach the user, a gate on it only asks the user twice.
-    if (name !== askHumanToolName && requiresApproval(context.config.requireApproval, name)) {
-      const refusal = await requestApproval(context, name, parsedArguments, client, signal);
+    if (name !== askHumanToolName && requiresApproval(context.config.requireApproval, name, parsedArguments)) {
+      const refusal = await requestApproval(context, { toolName: name, toolArgs: parsedArguments, hasElementTargets: !!tool }, client, signal);
       if (refusal) {
         const refusalResult = formatError(refusal);
         this._sessionLog?.logResponse(name, parsedArguments, refusalResult);
@@ -138,7 +138,7 @@ export class BrowserBackend extends EventEmitter<{ disconnected: [], dynamictool
 
     const cwd = rawArguments._meta?.cwd;
     const raw = !!rawArguments._meta?.raw;
-    const response = new Response(context, name, parsedArguments, { relativeTo: cwd, raw, json, commandName });
+    const response = new Response(context, name, parsedArguments, { relativeTo: cwd, raw, json, commandName, canAskHuman: !!client?.elicit });
     let responseObject: mcpServer.CallToolResult & { isClose?: boolean };
     try {
       await handle(parsedArguments, response);

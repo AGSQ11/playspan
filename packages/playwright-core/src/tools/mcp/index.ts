@@ -16,7 +16,7 @@
 
 import { resolveConfig } from './config';
 import { browserTools, filteredTools } from '../backend/tools';
-import { validateRequireApproval } from '../backend/approval';
+import { requireApprovalWarning, validateRequireApproval } from '../backend/approval';
 import { createBrowserWithInfo } from './browserFactory';
 import { BrowserBackend } from '../backend/browserBackend';
 import { createServer } from '../utils/mcp/server';
@@ -31,6 +31,9 @@ export async function createConnection(userConfig: Config = {}, contextGetter?: 
   const config = await resolveConfig(userConfig);
   const tools = filteredTools(config);
   validateRequireApproval(config.requireApproval, browserTools.filter(tool => !tool.skillOnly).map(tool => tool.schema.name));
+  const approvalWarning = requireApprovalWarning(config.requireApproval, tools.map(tool => tool.schema));
+  if (approvalWarning)
+    console.error(approvalWarning);
   const backendFactory: ServerBackendFactory = {
     name: 'api',
     nameInConfig: 'api',

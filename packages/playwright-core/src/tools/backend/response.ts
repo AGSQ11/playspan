@@ -71,6 +71,7 @@ export class Response {
   private _includeSnapshotBoxes: boolean | undefined;
   private _isClose: boolean = false;
   private _reportsPageState = false;
+  private _canAskHuman: boolean;
 
   readonly toolName: string;
   readonly toolArgs: Record<string, any>;
@@ -83,7 +84,7 @@ export class Response {
   // Set when the content of the web page is marked as untrusted in this response.
   private _untrustedMarker: UntrustedMarker | undefined;
 
-  constructor(context: Context, toolName: string, toolArgs: Record<string, any>, options?: { relativeTo?: string, raw?: boolean, json?: boolean, commandName?: string }) {
+  constructor(context: Context, toolName: string, toolArgs: Record<string, any>, options?: { relativeTo?: string, raw?: boolean, json?: boolean, commandName?: string, canAskHuman?: boolean }) {
     this._context = context;
     this.toolName = toolName;
     this.toolArgs = toolArgs;
@@ -91,6 +92,7 @@ export class Response {
     this._clientWorkspace = options?.relativeTo ?? context.options.cwd;
     this._json = options?.json ?? false;
     this._raw = this._json || (options?.raw ?? false);
+    this._canAskHuman = options?.canAskHuman ?? false;
     // The raw and json outputs are for programs, they have no marks.
     if (context.config.markUntrusted && !this._raw)
       this._untrustedMarker = new UntrustedMarker();
@@ -456,9 +458,9 @@ export class Response {
 
     // Tell about a CAPTCHA after the tools that report the page state. An open dialog blocks the check.
     if (tabSnapshot && !tabSnapshot.modalStates.length && this._reportsPageState) {
-      const captchaProvider = await detectCaptcha(this._context.currentTabOrDie());
-      if (captchaProvider)
-        addSection('CAPTCHA', renderCaptchaNote(this._context.config, captchaProvider));
+      const captcha = await detectCaptcha(this._context.currentTabOrDie());
+      if (captcha)
+        addSection('CAPTCHA', renderCaptchaNote(this._context.config, captcha, { canAskHuman: this._canAskHuman }));
     }
 
     // Handle tab snapshot and WebMCP tools.
