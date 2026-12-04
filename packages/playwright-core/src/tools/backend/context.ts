@@ -29,6 +29,7 @@ import { dedent, languageGeneratorId, secretCode } from './codegen';
 import { isInSiteMemoryDir } from './siteMemory';
 import { Tab } from './tab';
 import { otpauthSeed, totpSeedForms } from './totpSeed';
+import { TraceSaver } from './saveTrace';
 import { throwIfExecutableMissing } from '../utils/browserErrors';
 
 import type { BrowserContextEx } from './browserContextEx';
@@ -60,6 +61,7 @@ export type ContextConfig = {
   markUntrusted?: boolean;
   requireApproval?: string[];
   saveSession?: boolean;
+  saveTrace?: boolean;
   secrets?: Record<string, string>;
   redactUrlParams?: string[];
   sharedBrowserContext?: boolean;
@@ -144,6 +146,7 @@ export class Context {
     name: string;
     traces: (TraceInfo & { browserContext: playwrightTypes.BrowserContext })[];
   } | undefined;
+  readonly traceSaver: TraceSaver | undefined;
   private _disposables: Disposable[] = [];
   private _outputFiles = new Set<string>();
 
@@ -179,12 +182,18 @@ export class Context {
       if (seed)
         this.addTotpSeed(secretName, seed);
     }
+    if (this.config.saveTrace) {
+      // Each browser context starts to record when it is initialized.
+      this._tracing = { name: 'trace-' + Date.now(), traces: [] };
+      this.traceSaver = new TraceSaver(this);
+    }
     testDebug('create context');
     process.on('unhandledRejection', this._onUnhandledRejection);
   }
 
   async dispose() {
     process.off('unhandledRejection', this._onUnhandledRejection);
+    await this.traceSaver?.dispose();
     await this.stopRecording();
     await this.stopVideoRecording();
     await disposeAll(this._disposables);
@@ -369,6 +378,10 @@ export class Context {
     this._tracing = undefined;
     await Promise.all(tracing.traces.filter(trace => !trace.browserContext.isClosed()).map(trace => trace.browserContext.tracing.stop()));
     return tracing.traces;
+  }
+
+  traces(): TraceInfo[] {
+    return this._tracing?.traces ?? [];
   }
 
   private async _startContextTracing(isolatedContext: string | undefined, browserContext: playwrightTypes.BrowserContext) {

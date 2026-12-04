@@ -184,6 +184,13 @@ export type Config = {
   saveSession?: boolean;
 
   /**
+   * Whether to record a trace of the whole session and save it into the `traces` folder of the
+   * output directory when the browser or the server closes. With this option, `browser_start_tracing`
+   * and `browser_stop_tracing` return an error.
+   */
+  saveTrace?: boolean;
+
+  /**
    * Whether to collect and expose the tools that a page registers through the
    * experimental WebMCP API. Enabled by default.
    */

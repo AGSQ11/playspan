@@ -28,6 +28,8 @@ export type ExtensionSessionOptions = {
   // The CDP headers and the CDP timeout of the config. The headers can give the options of the extension connection.
   headers?: Record<string, string>;
   timeout?: number;
+  // The directory for the trace files.
+  artifactsDir?: string;
 };
 
 export async function createExtensionBrowser(extensionURL: string, options: ExtensionSessionOptions): Promise<playwrightTypes.Browser> {
@@ -51,5 +53,6 @@ export async function createExtensionBrowser(extensionURL: string, options: Exte
     headers: Object.fromEntries(Object.entries(headers).filter(([, value]) => value)) as Record<string, string>,
     timeout,
     noDefaults: true,
-  });
+    artifactsDir: options.artifactsDir,
+  } as playwrightTypes.ConnectOverCDPOptions);
 }

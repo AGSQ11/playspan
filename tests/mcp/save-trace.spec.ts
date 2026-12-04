@@ -1,0 +1,251 @@
+/**
+ * Copyright (c) Microsoft Corporation.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import fs from 'fs';
+import path from 'path';
+import { execFileSync, spawn } from 'child_process';
+
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { test, expect, mcpServerPath } from './fixtures';
+import { inheritAndCleanEnv } from '../config/utils';
+import { tools } from '../../packages/playwright-core/lib/coreBundle';
+
+const { resolveCLIConfigForMCP } = tools;
+
+async function traceFiles(outputDir: string): Promise<string[]> {
+  const files = await fs.promises.readdir(path.join(outputDir, 'traces')).catch(() => []);
+  return files.filter(file => file.endsWith('.trace')).sort().map(file => path.join(outputDir, 'traces', file));
+}
+
+// Opens the trace with the trace CLI and gives its list of actions.
+function traceActions(traceFile: string): string {
+  const cwd = test.info().outputPath('trace-cli');
+  fs.mkdirSync(cwd, { recursive: true });
+  const cliPath = path.resolve(__dirname, '../../packages/playwright-core/cli.js');
+  execFileSync(process.execPath, [cliPath, 'trace', 'open', traceFile], { cwd });
+  return execFileSync(process.execPath, [cliPath, 'trace', 'actions'], { cwd, encoding: 'utf-8' });
+}
+
+function savedTraces(stderr: string): string[] {
+  return stderr.split('\n').filter(line => line.startsWith('Trace saved: ')).map(line => line.substring('Trace saved: '.length));
+}
+
+async function navigate(client: Client, url: string) {
+  expect(await client.callTool({
+    name: 'browser_navigate',
+    arguments: { url },
+  })).toHaveResponse({
+    snapshot: expect.stringContaining('Hello, world!'),
+  });
+}
+
+test('--save-trace saves the trace on browser_close', async ({ startClient, server }, testInfo) => {
+  const outputDir = testInfo.outputPath('output');
+  const { client, stderr } = await startClient({ args: ['--save-trace', `--output-dir=${outputDir}`] });
+  await navigate(client, server.HELLO_WORLD);
+
+  expect(await client.callTool({ name: 'browser_close' })).toHaveResponse({
+    result: expect.stringMatching(/- \[Trace\]\(.*traces[\\/]trace-\d+\.trace\)\n- \[Network log\]\(.*traces[\\/]trace-\d+\.network\)/),
+  });
+
+  const [traceFile] = await traceFiles(outputDir);
+  expect(path.basename(traceFile)).toMatch(/^trace-\d+\.trace$/);
+  expect(savedTraces(stderr())).toEqual([traceFile]);
+});
+
+test('--save-trace saves a trace that the trace CLI opens', async ({ startClient, server }, testInfo) => {
+  const outputDir = testInfo.outputPath('output');
+  const { client } = await startClient({ args: ['--save-trace', `--output-dir=${outputDir}`] });
+  await navigate(client, server.HELLO_WORLD);
+  await client.callTool({ name: 'browser_close' });
+
+  const [traceFile] = await traceFiles(outputDir);
+  const actions = traceActions(traceFile);
+  expect(actions).toContain('Navigate');
+  expect(actions).toContain('/hello-world');
+});
+
+test('--save-trace saves the trace of an isolated browser', async ({ startClient, server }, testInfo) => {
+  const outputDir = testInfo.outputPath('output');
+  const { client } = await startClient({ args: ['--save-trace', '--isolated', `--output-dir=${outputDir}`] });
+  await navigate(client, server.HELLO_WORLD);
+  await client.callTool({ name: 'browser_close' });
+
+  const [traceFile] = await traceFiles(outputDir);
+  expect(traceActions(traceFile)).toContain('/hello-world');
+});
+
+test('--save-trace saves a trace for each isolated context', async ({ startClient, server }, testInfo) => {
+  const outputDir = testInfo.outputPath('output');
+  const { client } = await startClient({ args: ['--save-trace', `--output-dir=${outputDir}`] });
+  await navigate(client, server.HELLO_WORLD);
+  server.setContent('/alice', '<title>Alice</title><body>Hello, Alice!</body>', 'text/html');
+  await client.callTool({
+    name: 'browser_tabs',
+    arguments: { action: 'new', url: server.PREFIX + '/alice', isolatedContext: 'alice' },
+  });
+
+  expect(await client.callTool({ name: 'browser_close' })).toHaveResponse({
+    result: expect.stringMatching(/- \[Trace\]\(.*trace-\d+\.trace\)\n[^]*- \[Trace \(isolatedContext: alice\)\]\(.*trace-\d+-alice\.trace\)/),
+  });
+
+  const files = await traceFiles(outputDir);
+  expect(files).toHaveLength(2);
+  const defaultTrace = files.find(file => /^trace-\d+\.trace$/.test(path.basename(file)))!;
+  const aliceTrace = files.find(file => /^trace-\d+-alice\.trace$/.test(path.basename(file)))!;
+  expect(traceActions(defaultTrace)).toContain('/hello-world');
+  expect(traceActions(defaultTrace)).not.toContain('/alice');
+  expect(traceActions(aliceTrace)).toContain('/alice');
+});
+
+test('--save-trace saves the trace on SIGINT', async ({ startClient, server }, testInfo) => {
+  test.skip(process.platform === 'win32', 'No SIGINT on Windows');
+  const outputDir = testInfo.outputPath('output');
+  const { client, stderr } = await startClient({ args: ['--save-trace', `--output-dir=${outputDir}`] });
+  await navigate(client, server.HELLO_WORLD);
+
+  // eslint-disable-next-line no-restricted-syntax
+  const pid = (client.transport as any).pid as number;
+  process.kill(pid, 'SIGINT');
+
+  await expect.poll(() => savedTraces(stderr())).toHaveLength(1);
+  const [traceFile] = savedTraces(stderr());
+  expect(await traceFiles(outputDir)).toEqual([traceFile]);
+  expect(traceActions(traceFile)).toContain('/hello-world');
+});
+
+test('--save-trace saves the trace when the client disconnects', async ({ startClient, server }, testInfo) => {
+  const outputDir = testInfo.outputPath('output');
+  const { client, stderr } = await startClient({ args: ['--save-trace', `--output-dir=${outputDir}`] });
+  await navigate(client, server.HELLO_WORLD);
+
+  await client.close();
+
+  await expect.poll(() => savedTraces(stderr())).toHaveLength(1);
+  const [traceFile] = savedTraces(stderr());
+  expect(await traceFiles(outputDir)).toEqual([traceFile]);
+  expect(traceActions(traceFile)).toContain('/hello-world');
+});
+
+test('--save-trace saves the trace when an HTTP client ends its session', async ({ server, mcpBrowser, mcpHeadless }, testInfo) => {
+  const outputDir = testInfo.outputPath('output');
+  const serverProcess = spawn('node', [
+    ...mcpServerPath,
+    '--port=0',
+    '--isolated',
+    '--save-trace',
+    `--output-dir=${outputDir}`,
+    `--browser=${mcpBrowser}`,
+    ...(mcpHeadless ? ['--headless'] : []),
+  ], {
+    stdio: 'pipe',
+    env: inheritAndCleanEnv({}),
+    cwd: testInfo.outputPath(),
+  });
+  try {
+    let stderr = '';
+    const url = await new Promise<string>(resolve => serverProcess.stderr.on('data', data => {
+      stderr += data.toString();
+      const match = stderr.match(/Listening on (http:\/\/.*)/);
+      if (match)
+        resolve(match[1]);
+    }));
+
+    const transport = new StreamableHTTPClientTransport(new URL('/mcp', url));
+    const client = new Client({ name: 'test', version: '1.0.0' });
+    await client.connect(transport);
+    await navigate(client, server.HELLO_WORLD);
+    await transport.terminateSession();
+    await client.close();
+
+    // The server continues to run.
+    await expect.poll(() => savedTraces(stderr)).toHaveLength(1);
+    const [traceFile] = savedTraces(stderr);
+    expect(await traceFiles(outputDir)).toEqual([traceFile]);
+    expect(traceActions(traceFile)).toContain('/hello-world');
+    expect(serverProcess.exitCode).toBe(null);
+  } finally {
+    serverProcess.kill('SIGTERM');
+  }
+});
+
+test('--save-trace saves the trace of a browser attached over CDP', async ({ cdpServer, startClient, server }, testInfo) => {
+  await cdpServer.start();
+  const outputDir = testInfo.outputPath('output');
+  const { client } = await startClient({ args: ['--save-trace', `--cdp-endpoint=${cdpServer.endpoint}`, `--output-dir=${outputDir}`] });
+  await navigate(client, server.HELLO_WORLD);
+  await client.callTool({ name: 'browser_close' });
+
+  const [traceFile] = await traceFiles(outputDir);
+  expect(traceActions(traceFile)).toContain('/hello-world');
+});
+
+test('no trace is saved without --save-trace', async ({ startClient, server }, testInfo) => {
+  const outputDir = testInfo.outputPath('output');
+  const { client, stderr } = await startClient({ args: [`--output-dir=${outputDir}`] });
+  await navigate(client, server.HELLO_WORLD);
+
+  expect(await client.callTool({ name: 'browser_close' })).toHaveResponse({
+    result: expect.not.stringContaining('Trace'),
+  });
+  expect(await traceFiles(outputDir)).toEqual([]);
+  expect(savedTraces(stderr())).toEqual([]);
+});
+
+test('browser_start_tracing returns an error with --save-trace', async ({ startClient }) => {
+  const { client } = await startClient({ args: ['--save-trace', '--caps=devtools'] });
+  expect(await client.callTool({ name: 'browser_start_tracing' })).toHaveResponse({
+    isError: true,
+    error: expect.stringContaining('The --save-trace option records the trace of the whole session'),
+  });
+});
+
+test('browser_stop_tracing returns an error with --save-trace', async ({ startClient, server }, testInfo) => {
+  const outputDir = testInfo.outputPath('output');
+  const { client } = await startClient({ args: ['--save-trace', '--caps=devtools', `--output-dir=${outputDir}`] });
+  await navigate(client, server.HELLO_WORLD);
+  expect(await client.callTool({ name: 'browser_stop_tracing' })).toHaveResponse({
+    isError: true,
+    error: expect.stringContaining('The trace cannot be started or stopped'),
+  });
+
+  // The recording continues.
+  server.setContent('/after', '<body>Hello, world! After.</body>', 'text/html');
+  await navigate(client, server.PREFIX + '/after');
+  await client.callTool({ name: 'browser_close' });
+  const [traceFile] = await traceFiles(outputDir);
+  expect(traceActions(traceFile)).toContain('/after');
+});
+
+test('PLAYWRIGHT_MCP_SAVE_TRACE turns on the saveTrace option', async () => {
+  expect((await resolveCLIConfigForMCP({}, {})).saveTrace).toBeUndefined();
+  expect((await resolveCLIConfigForMCP({}, { PLAYWRIGHT_MCP_SAVE_TRACE: 'true' })).saveTrace).toBe(true);
+});
+
+test('saveTrace option of the INI config file', async ({}, testInfo) => {
+  const configFile = testInfo.outputPath('config.ini');
+  await fs.promises.writeFile(configFile, 'saveTrace = true\n');
+  expect((await resolveCLIConfigForMCP({ config: configFile }, {})).saveTrace).toBe(true);
+});
+
+test('--save-trace is not supported with --shared-browser-context', async () => {
+  await expect(resolveCLIConfigForMCP({ saveTrace: true, sharedBrowserContext: true }, {})).rejects.toThrow('--save-trace is not supported with --shared-browser-context.');
+});
+
+test('--save-trace is not supported with a remote browser endpoint', async () => {
+  await expect(resolveCLIConfigForMCP({ saveTrace: true, endpoint: 'ws://localhost:1234' }, {})).rejects.toThrow('--save-trace is not supported with a remote browser endpoint.');
+});

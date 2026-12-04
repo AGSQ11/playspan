@@ -79,6 +79,7 @@ export type CLIOptions = {
   remoteHeader?: Record<string, string>;
   requireApproval?: string[];
   saveSession?: boolean;
+  saveTrace?: boolean;
   secrets?: Record<string, string>;
   sharedBrowserContext?: boolean;
   snapshotBoxes?: boolean;
@@ -159,6 +160,7 @@ export async function resolveCLIConfigForMCP(cliOptions: CLIOptions, env?: NodeJ
 
   validateOutputDir(result.outputDir);
   validateMemoryDir(result.memoryDir);
+  validateSaveTrace(result);
 
   return { ...result, browser, configFile };
 }
@@ -175,6 +177,17 @@ function validateMemoryDir(memoryDir: string | undefined) {
     return;
   if (isSystemDirectory(memoryDir))
     throw new Error(`--memory-dir cannot point to a system directory: ${path.resolve(memoryDir)}.`);
+}
+
+function validateSaveTrace(config: MergedConfig) {
+  if (!config.saveTrace)
+    return;
+  // Each client starts its own trace, and a browser context records one trace at a time.
+  if (config.sharedBrowserContext)
+    throw new Error('--save-trace is not supported with --shared-browser-context.');
+  // The remote browser writes the trace files into its own directory.
+  if (config.browser.remoteEndpoint)
+    throw new Error('--save-trace is not supported with a remote browser endpoint.');
 }
 
 export async function resolveCLIConfigForCLI(daemonProfilesDir: string, sessionName: string, options: any, env?: NodeJS.ProcessEnv): Promise<FullConfig> {
@@ -224,6 +237,7 @@ export async function resolveCLIConfigForCLI(daemonProfilesDir: string, sessionN
 
   validateOutputDir(result.outputDir);
   validateMemoryDir(result.memoryDir);
+  validateSaveTrace(result);
 
   if (!result.extension && !browser.isolated && !browser.userDataDir && !browser.remoteEndpoint && !browser.cdpEndpoint) {
     // No custom value provided, use the daemon data dir.
@@ -437,6 +451,7 @@ function configFromCLIOptions(cliOptions: CLIOptions): Config & { configFile?: s
     ignoreRoots: cliOptions.ignoreRoots,
     codegen: cliOptions.codegen,
     saveSession: cliOptions.saveSession,
+    saveTrace: cliOptions.saveTrace,
     secrets: cliOptions.secrets,
     recoverStaleRefs: cliOptions.recoverStaleRefs,
     redactUrlParams: cliOptions.redactUrlParams,
@@ -528,6 +543,7 @@ export function configFromEnv(env?: NodeJS.ProcessEnv): Config & { configFile?: 
   options.redactUrlParams = commaSeparatedList(e.PLAYWRIGHT_MCP_REDACT_URL_PARAMS);
   options.remoteHeader = headerParser(envToString(e.PLAYWRIGHT_MCP_REMOTE_HEADERS));
   options.requireApproval = commaSeparatedList(e.PLAYWRIGHT_MCP_REQUIRE_APPROVAL);
+  options.saveTrace = envToBoolean(e.PLAYWRIGHT_MCP_SAVE_TRACE);
   options.secrets = dotenvFileLoader(e.PLAYWRIGHT_MCP_SECRETS_FILE);
   if (e.PLAYWRIGHT_MCP_SETTLE_MODE)
     options.settleMode = enumParser<'fixed' | 'dom'>('--settle-mode', ['fixed', 'dom'], e.PLAYWRIGHT_MCP_SETTLE_MODE);

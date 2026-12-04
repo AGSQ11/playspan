@@ -33,6 +33,7 @@ const tracingStart = defineTool({
   },
 
   handle: async (context, params, response) => {
+    throwIfTraceIsSaved(context);
     const traces = await context.startTracing();
     response.addTextResult(`Trace recording started`);
     await addTraceLinks(context, response, traces, 'Action log');
@@ -51,6 +52,7 @@ const tracingStop = defineTool({
   },
 
   handle: async (context, params, response) => {
+    throwIfTraceIsSaved(context);
     const traces = await context.stopTracing();
     if (!traces)
       throw new Error('Tracing is not started');
@@ -59,7 +61,12 @@ const tracingStop = defineTool({
   },
 });
 
-async function addTraceLinks(context: Context, response: Response, traces: TraceInfo[], traceTitle: string) {
+function throwIfTraceIsSaved(context: Context) {
+  if (context.traceSaver)
+    throw new Error('The --save-trace option records the trace of the whole session and saves it when the browser closes. The trace cannot be started or stopped.');
+}
+
+export async function addTraceLinks(context: Context, response: Response, traces: TraceInfo[], traceTitle: string) {
   const tracesDir = await context.outputFile({ prefix: '', suggestedFilename: `traces`, ext: '' }, { origin: 'code' });
   for (const trace of traces) {
     const suffix = trace.isolatedContext ? ` (isolatedContext: ${trace.isolatedContext})` : '';

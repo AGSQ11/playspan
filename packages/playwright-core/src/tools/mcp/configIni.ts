@@ -167,6 +167,7 @@ const longhandTypes: Record<string, LonghandType> = {
   'redactUrlParams': 'string[]',
   'requireApproval': 'string[]',
   'saveSession': 'boolean',
+  'saveTrace': 'boolean',
   'saveVideo': 'size',
   'settleMode': 'string',
   'sharedBrowserContext': 'boolean',
