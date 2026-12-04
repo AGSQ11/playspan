@@ -189,7 +189,7 @@ export class Context {
     if (this.config.saveTrace) {
       // Each browser context starts to record when it is initialized.
       this._tracing = { name: 'trace-' + Date.now(), traces: [] };
-      this.traceSaver = new TraceSaver(this);
+      this.traceSaver = new TraceSaver(this, this._tracing.name);
     }
     if (this.config.showCursor)
       this.cursor = new Cursor(this.config.cursorDuration);
@@ -543,10 +543,14 @@ export class Context {
     for (const route of this._routes)
       await browserContext.route(route.pattern, route.handler);
 
+    // The session trace starts before the pages are registered, so that it has the work of the init pages.
+    if (this.traceSaver)
+      await this._startContextTracing(isolatedContext, browserContext);
     for (const page of browserContext.pages())
       this._onPageCreated(page, isolatedContext);
     disposables.push(eventsHelper.addEventListener(browserContext, 'page', page => this._onPageCreated(page, isolatedContext)));
-    await this._startContextTracing(isolatedContext, browserContext);
+    if (!this.traceSaver)
+      await this._startContextTracing(isolatedContext, browserContext);
     return browserContext;
   }
 

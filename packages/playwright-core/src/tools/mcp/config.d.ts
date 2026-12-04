@@ -187,6 +187,18 @@ export type Config = {
    * Whether to record a trace of the whole session and save it into the `traces` folder of the
    * output directory when the browser or the server closes. With this option, `browser_start_tracing`
    * and `browser_stop_tracing` return an error.
+   *
+   * The recording starts at the first tool call. Work of the browser before that is not in the trace:
+   * restored tabs, the tab of the extension, the pages of a browser that is attached over CDP.
+   *
+   * The trace holds typed text and network data in plain form. This includes the values of `secrets`,
+   * which the tool responses hide. Keep the trace as safe as the secrets.
+   *
+   * `browser_close` returns the path of the trace. When the user closes the browser, the browser
+   * crashes, the idle timeout closes the browser or the server exits, the path is printed on stderr
+   * only, as `Trace saved: <path>`. A browser that starts again records a new trace file.
+   *
+   * `outputMaxSize` does not delete the files of the session trace.
    */
   saveTrace?: boolean;
 

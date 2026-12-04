@@ -193,6 +193,74 @@ test('--save-trace saves the trace of a browser attached over CDP', async ({ cdp
   expect(traceActions(traceFile)).toContain('/hello-world');
 });
 
+test('--output-max-size does not delete the files of the trace of --save-trace', async ({ startClient, server }, testInfo) => {
+  const outputDir = testInfo.outputPath('output');
+  const { client } = await startClient({ args: ['--save-trace', '--output-max-size=20000', `--output-dir=${outputDir}`] });
+  // Each navigation adds files to the output directory and to the trace, more than the budget permits.
+  for (let i = 0; i < 6; i++) {
+    server.setContent(`/page${i}`, `<title>Page ${i}</title><body>Hello, world! ${'Text of the page. '.repeat(200)}</body>`, 'text/html');
+    await navigate(client, `${server.PREFIX}/page${i}`);
+  }
+  const resourcesDir = path.join(outputDir, 'traces', 'resources');
+  const resources = await fs.promises.readdir(resourcesDir);
+  expect(resources.length).toBeGreaterThan(0);
+  await client.callTool({ name: 'browser_close' });
+
+  // The budget deleted the snapshot files of the first navigations.
+  const snapshots = (await fs.promises.readdir(outputDir)).filter(file => file.endsWith('.yml'));
+  expect(snapshots.length).toBeLessThan(6);
+  expect(await fs.promises.readdir(resourcesDir)).toEqual(expect.arrayContaining(resources));
+  const [traceFile] = await traceFiles(outputDir);
+  expect(fs.existsSync(traceFile.replace(/\.trace$/, '.network'))).toBe(true);
+  const actions = traceActions(traceFile);
+  for (let i = 0; i < 6; i++)
+    expect(actions).toContain(`/page${i}`);
+});
+
+test('--save-trace records the work of --init-page', async ({ startClient, server }, testInfo) => {
+  const outputDir = testInfo.outputPath('output');
+  const initPagePath = testInfo.outputPath('initPage.ts');
+  await fs.promises.writeFile(initPagePath, `
+    export default async ({ page }) => {
+      await page.goto(${JSON.stringify(server.PREFIX + '/from-init-page')});
+    };
+  `);
+  server.setContent('/from-init-page', '<title>Init</title><body>Hello, world!</body>', 'text/html');
+  const { client } = await startClient({ args: ['--save-trace', `--init-page=${initPagePath}`, `--output-dir=${outputDir}`] });
+  expect(await client.callTool({ name: 'browser_snapshot' })).toHaveResponse({
+    inlineSnapshot: expect.stringContaining('Hello, world!'),
+  });
+  await client.callTool({ name: 'browser_close' });
+
+  const [traceFile] = await traceFiles(outputDir);
+  expect(traceActions(traceFile)).toContain('/from-init-page');
+});
+
+test('--save-trace prints the path of the trace when the user closes the browser', async ({ cdpServer, startClient, server }, testInfo) => {
+  const browserContext = await cdpServer.start();
+  const outputDir = testInfo.outputPath('output');
+  const { client, stderr } = await startClient({ args: ['--save-trace', `--cdp-endpoint=${cdpServer.endpoint}`, `--output-dir=${outputDir}`] });
+  await navigate(client, server.HELLO_WORLD);
+
+  await browserContext.close();
+
+  await expect.poll(() => savedTraces(stderr())).toHaveLength(1);
+  const [traceFile] = savedTraces(stderr());
+  expect(await traceFiles(outputDir)).toEqual([traceFile]);
+  expect(traceActions(traceFile)).toContain('/hello-world');
+});
+
+test('--save-trace prints the path of the trace when the idle timeout closes the browser', async ({ startClient, server }, testInfo) => {
+  const outputDir = testInfo.outputPath('output');
+  const { client, stderr } = await startClient({ args: ['--save-trace', '--idle-timeout=500', `--output-dir=${outputDir}`] });
+  await navigate(client, server.HELLO_WORLD);
+
+  await expect.poll(() => savedTraces(stderr())).toHaveLength(1);
+  const [traceFile] = savedTraces(stderr());
+  expect(await traceFiles(outputDir)).toEqual([traceFile]);
+  expect(traceActions(traceFile)).toContain('/hello-world');
+});
+
 test('no trace is saved without --save-trace', async ({ startClient, server }, testInfo) => {
   const outputDir = testInfo.outputPath('output');
   const { client, stderr } = await startClient({ args: [`--output-dir=${outputDir}`] });

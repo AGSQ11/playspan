@@ -378,7 +378,7 @@ export class Response {
     for (const entry of entries) {
       if (total <= maxSize)
         break;
-      if (this._writtenFiles.has(entry.path))
+      if (this._writtenFiles.has(entry.path) || this._context.traceSaver?.keepsFile(dir, entry.path))
         continue;
       try {
         await fs.promises.unlink(entry.path);
