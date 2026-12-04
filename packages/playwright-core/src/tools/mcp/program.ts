@@ -83,6 +83,7 @@ export function decorateMCPCommand(command: Command) {
       .option('--sandbox', 'enable the sandbox for all process types that are normally not sandboxed.')
       .option('--save-session', 'Whether to save the Playwright MCP session into the output directory.')
       .option('--secrets <path>', 'path to a file containing secrets in the dotenv format', dotenvFileLoader)
+      .option('--settle-mode <mode>', 'how to decide that the work triggered by an action has settled. Can be "fixed" or "dom". With "fixed", each action waits for --timeout-settle. With "dom", each action waits until the page had no DOM mutation and no pending request for 150ms, for 5000ms at most. Defaults to "fixed".', enumParser.bind(null, '--settle-mode', ['fixed', 'dom']))
       .option('--shared-browser-context', 'reuse the same browser context between all connected HTTP clients.')
       .option('--snapshot-boxes', 'include each element\'s bounding box as [box=x,y,width,height] in snapshots. Coordinates are viewport-relative, in CSS pixels.')
       .option('--snapshot-mode <mode>', 'when taking snapshots for responses, specifies the mode to use. Can be "full", "incremental" or "none". With "incremental", the snapshot after an action has only the parts of the page that changed since the previous snapshot. Default is "full".')

@@ -296,6 +296,14 @@ export type Config = {
   };
 
   /**
+   * How to decide that the work triggered by an action has settled. Can be "fixed" or "dom". Defaults to "fixed".
+   * With "fixed", each action waits for `timeouts.settle`, then for the requests it triggered, then for `timeouts.settle` again.
+   * With "dom", each action waits until the page had no DOM mutation and no pending request for 150ms, for 5000ms at most.
+   * A page that does nothing responds after 150ms, or after `timeouts.settle` if that is shorter.
+   */
+  settleMode?: 'fixed' | 'dom';
+
+  /**
    * Whether to send image responses to the client. Can be "allow", "omit", or "only". Defaults to "allow".
    * With "only", a response that carries an image consists of the image parts alone, without the text part.
    */

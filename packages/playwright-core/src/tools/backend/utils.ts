@@ -14,10 +14,15 @@
  * limitations under the License.
  */
 
+import { waitForCompletionWithDomQuiet } from './domSettle';
+
 import type * as playwright from '../../..';
 import type { Tab } from './tab';
 
 export async function waitForCompletion<R>(tab: Tab, callback: () => Promise<R>): Promise<R> {
+  if (tab.context.config.settleMode === 'dom')
+    return await waitForCompletionWithDomQuiet(tab, callback);
+
   const settleMs = tab.context.config.timeouts?.settle ?? 500;
   const requests: playwright.Request[] = [];
 

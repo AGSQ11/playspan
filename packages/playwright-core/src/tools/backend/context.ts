@@ -71,6 +71,7 @@ export type ContextConfig = {
     expect?: number;
     settle?: number;
   };
+  settleMode?: 'fixed' | 'dom';
   browser?: {
     contextOptions?: playwrightTypes.BrowserContextOptions;
     initScript?: string[];
