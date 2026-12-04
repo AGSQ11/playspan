@@ -200,6 +200,9 @@ export class Response {
 
     const isError = sections.some(section => section.isError);
     let serializedText: string;
+    const text: string[] = [];
+    // The code blocks of this response, as the indexes of their first and last lines in `text`.
+    const codeBlocks: { open: number, close: number }[] = [];
     if (this._json) {
       const payload: Record<string, unknown> = {};
       if (isError)
@@ -222,7 +225,6 @@ export class Response {
       }
       serializedText = JSON.stringify(payload, null, 2);
     } else {
-      const text: string[] = [];
       for (const section of sections) {
         const lines = Array.isArray(section.content) ? section.content : (section.content.json === undefined ? [] : [JSON.stringify(section.content.json, null, 2)]);
         if (!lines.length)
@@ -232,11 +234,14 @@ export class Response {
           text.push(`### ${section.title}`);
           if (untrustedMarker)
             text.push(untrustedMarker.begin());
+          const open = text.length;
           if (section.codeframe)
             text.push(`\`\`\`${section.codeframe}`);
           text.push(...lines);
-          if (section.codeframe)
+          if (section.codeframe) {
+            codeBlocks.push({ open, close: text.length });
             text.push('```');
+          }
           if (untrustedMarker)
             text.push(untrustedMarker.end());
         } else {
@@ -249,8 +254,11 @@ export class Response {
     const imageResponses = this._context.config.imageResponses ?? 'allow';
     const images: ImageContent[] = imageResponses === 'omit' ? [] : this._imageResults.map(imageResult => ({ type: 'image', data: imageResult.data.toString('base64'), mimeType: `image/${imageResult.imageType}` }));
     const imagesOnly = imageResponses === 'only' && images.length > 0 && !isError;
+    // The place of a line in the text that has no secrets.
+    const lineStart = (index: number) => index ? this._context.redactSecrets(text.slice(0, index).join('\n')).length + 1 : 0;
+    const isInCodeBlock = (position: number) => codeBlocks.some(block => lineStart(block.open) + 3 <= position && position < lineStart(block.close) + 3);
     const content: (TextContent | ImageContent)[] = imagesOnly ? images : [
-      { type: 'text', text: sanitizeUnicode(await this._enforceMaxResponseSize(this._context.redactSecrets(serializedText), isError)) },
+      { type: 'text', text: sanitizeUnicode(await this._enforceMaxResponseSize(this._context.redactSecrets(serializedText), isError, isInCodeBlock)) },
       ...images,
     ];
     await this._enforceOutputBudget();
@@ -279,14 +287,23 @@ export class Response {
   }
 
   // The text has no secrets at this point, so that a cut can not leave a part of a secret.
-  private async _enforceMaxResponseSize(text: string, isError: boolean): Promise<string> {
+  // `isInCodeBlock` tells if a place in the text is inside a code block of this response.
+  private async _enforceMaxResponseSize(text: string, isError: boolean, isInCodeBlock: (position: number) => boolean): Promise<string> {
     const maxSize = this._context.config.maxResponseSize;
     if (!maxSize || text.length <= maxSize)
       return text;
 
-    const resolvedFile = await this.resolveClientOutputFile({ prefix: 'full-response', ext: this._json ? 'json' : 'md' }, 'Full response');
-    await fs.promises.writeFile(resolvedFile.fileName, text, 'utf-8');
-    this._writtenFiles.add(path.resolve(resolvedFile.fileName));
+    // The tool did its work at this point, so a file that can not be written must not replace the result.
+    let resolvedFile: ResolvedFile | undefined;
+    let saveError: string | undefined;
+    try {
+      resolvedFile = await this.resolveClientOutputFile({ prefix: 'full-response', ext: this._json ? 'json' : 'md' }, 'Full response');
+      await fs.promises.writeFile(resolvedFile.fileName, text, 'utf-8');
+      this._writtenFiles.add(path.resolve(resolvedFile.fileName));
+    } catch (error) {
+      resolvedFile = undefined;
+      saveError = `The full response could not be saved to a file: ${error instanceof Error ? error.message : String(error)}`;
+    }
 
     // Cut at the end of a line when that keeps most of the allowed text.
     const lineEnd = text.lastIndexOf('\n', maxSize);
@@ -296,14 +313,15 @@ export class Response {
       ? 'To get a smaller response: search the page with the find command, take a snapshot of a part of the page with the snapshot command and its target argument or --depth option, or save the result to a file with the --filename option.'
       : 'To get a smaller response: search the page with browser_find, take a snapshot of a part of the page with the "target" or "depth" parameters of browser_snapshot, or save the result to a file with the "filename" parameter.';
     if (this._json)
-      return JSON.stringify({ ...(isError ? { isError: true } : {}), truncated: { message: size, file: resolvedFile.relativeName, hint }, text: head }, null, 2);
+      return JSON.stringify({ ...(isError ? { isError: true } : {}), truncated: { message: size, ...(resolvedFile ? { file: resolvedFile.relativeName } : { error: saveError }), hint }, text: head }, null, 2);
 
-    // Do not leave a code block open.
-    if (head.split('\n').filter(line => line.startsWith('```')).length % 2)
+    // Do not leave a code block of this response open. The text of the page can have lines
+    // that look like the start or the end of a code block, they are not counted.
+    if (isInCodeBlock(head.length))
       head += '\n```';
     if (this._untrustedMarker)
       head = this._untrustedMarker.close(head);
-    return [head, '### Response truncated', `- ${size}`, resolvedFile.printableLink, `- ${hint}`].join('\n');
+    return [head, '### Response truncated', `- ${size}`, resolvedFile ? resolvedFile.printableLink : `- ${saveError}`, `- ${hint}`].join('\n');
   }
 
   private async _enforceOutputBudget(): Promise<void> {

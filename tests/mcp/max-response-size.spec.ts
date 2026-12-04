@@ -108,6 +108,45 @@ test('should close a code block that was cut by --max-response-size', async ({ s
   expect(text).toMatch(/- listitem \[ref=e\d+\]: Item \d+\n```\n### Response truncated\n/);
 });
 
+test('should close a cut code block when the text of the page has a line that looks like its end', async ({ startClient, server }) => {
+  const { client } = await startClient({ args: ['--max-response-size=1000'] });
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.HELLO_WORLD } });
+
+  // The result from the page has one line of three backticks. The cut is inside the code block that follows the result.
+  const text = await callForText(client, {
+    name: 'browser_evaluate',
+    arguments: { function: `() => { /* ${'x'.repeat(3000)} */ return '\`\`\`\\nfrom the page'; }`, format: 'string' },
+  });
+  expect(text).toMatch(/^### Result\n```\nfrom the page\n### Ran Playwright code\n```js\nawait page\.evaluate\(.*x\n```\n### Response truncated\n/);
+});
+
+test('should not close a code block that the response did not open', async ({ startClient, server }) => {
+  const { client } = await startClient({ args: ['--max-response-size=2000'] });
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.HELLO_WORLD } });
+
+  // The first line of the result from the page is three backticks. The cut is inside the result, it is not in a code block.
+  const text = await callForText(client, {
+    name: 'browser_evaluate',
+    arguments: { function: `() => '\`\`\`\\n' + Array.from({ length: 200 }, (_, i) => 'line ' + String(i).padStart(3, '0') + ' ' + 'x'.repeat(40)).join('\\n')`, format: 'string' },
+  });
+  expect(text).toMatch(/^### Result\n```\nline 000 x+\n/);
+  expect(text).toMatch(/\nline \d+ x+\n### Response truncated\n/);
+});
+
+test('should return the first part of the response when the full text can not be saved', async ({ startClient }) => {
+  // The output directory is a file, so no file can be written into it.
+  const outputDir = test.info().outputPath('not-a-directory');
+  await fs.promises.writeFile(outputDir, '');
+  const { client } = await startClient({ args: ['--max-response-size=2000'], config: { outputDir } });
+
+  const response = await client.callTool(longResult);
+  expect(response.isError).toBeFalsy();
+  const [head, note] = (response.content as { type: string, text: string }[])[0].text.split('\n### Response truncated\n');
+  expect(head).toMatch(/^### Result\nline 000 x+\nline 001 /);
+  expect(note).toMatch(/^- The response has \d+ characters, only the first \d+ are shown\.\n- The full response could not be saved to a file: E[A-Z]+: .*\n- To get a smaller response: /);
+  expect(note).not.toContain('Full response');
+});
+
 test('should redact secrets in the inline part and in the file of a truncated response', async ({ startClient, server }) => {
   const secretsFile = test.info().outputPath('secrets.env');
   await fs.promises.writeFile(secretsFile, 'X-PASSWORD=password123');
