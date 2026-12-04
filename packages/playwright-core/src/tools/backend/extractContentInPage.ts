@@ -20,6 +20,10 @@ export type ExtractedTable = {
   caption?: string;
   headers: string[];
   rows: string[][];
+  // The table is larger than the limits, its end is not included.
+  truncated?: boolean;
+  // Origin of the iframe that the table is in, not set for a table of the main document.
+  frame?: string;
 };
 
 export type PageExtractResult = {
@@ -27,26 +31,44 @@ export type PageExtractResult = {
   root: string;
   // Markdown or plain text. A child frame is a placeholder, see frameMarkerRegex.
   content: string;
-  // Tables in document order. A child frame is `{ frame: index }`.
-  tables: (ExtractedTable | { frame: number })[];
+  // Tables in document order. A child frame is `{ childFrame: index }`.
+  tables: (ExtractedTable | { childFrame: number })[];
+  // Number of tables that were cut at the size limits.
+  tablesCut: number;
+  // Content was left out, because it is nested deeper than the limit.
+  depthCut: boolean;
+  // Number of text pieces that were left out, because the page does not show them to a user.
+  unseenText: number;
+};
+
+export type PageExtractLimits = {
+  maxTableCells: number;
+  maxTableColumns: number;
+  maxElementDepth: number;
 };
 
 // Matches the placeholder block that extractContentInPage leaves for a child frame, together with the
 // separator before it. The groups are the separator and the index of the frame.
-// Private use characters, so that page text does not produce it.
-export const frameMarkerRegex = /(\n*)\uE000(\d+)\uE001/g;
+// The marker is a random value for each call. The two private use characters are removed from all
+// page text, so that page text cannot produce a placeholder.
+export function frameMarkerRegex(marker: string): RegExp {
+  return new RegExp(`(\\n*)\\uE000${marker}:(\\d+)\\uE001`, 'g');
+}
 
 // Runs in the page. It is serialized, so it must not use anything from the outer scope.
 // The elements are typed as nodes, because that is what element handles unwrap to.
-export function extractContentInPage(arg: { root: Node | null, bodyOnly: boolean, format: ExtractFormat, frames: (Node | null)[] }): PageExtractResult {
+export function extractContentInPage(arg: { root: Node | null, bodyOnly: boolean, format: ExtractFormat, frames: (Node | null)[], marker: string, limits: PageExtractLimits }): PageExtractResult {
   type Block = { text: string, kind: 'p' | 'li' | 'list' | 'other' };
   type Writer = {
     blocks: Block[];
     run: string;
     // Flat writers produce one line of inline text, block elements become spaces.
     flat: boolean;
-    // False inside `visibility: hidden`, a descendant can turn it on again.
+    // False when the text of the current element is not shown: `visibility: hidden`, transparent text,
+    // font size 0, or a box outside of the page. A descendant can turn it on again.
     visible: boolean;
+    // True when `visible` is false for a reason other than `visibility: hidden`.
+    unseen: boolean;
     // URL of the enclosing link that wraps block content.
     link: string;
     list?: { ordered: boolean, index: number };
@@ -54,25 +76,86 @@ export function extractContentInPage(arg: { root: Node | null, bodyOnly: boolean
 
   const md = arg.format !== 'text';
   const tables: PageExtractResult['tables'] = [];
+  const limits = arg.limits;
+  const stats = { tablesCut: 0, depthCut: false, unseenText: 0 };
+  let depth = 0;
+  // Below these values a user cannot see the text.
+  const minAlpha = 0.1;
+  const minFontSize = 1;
+  const rtl = getComputedStyle(document.documentElement).direction === 'rtl';
 
   const skippedTags = new Set(['script', 'style', 'template', 'noscript', 'head', 'title', 'meta', 'link', 'svg', 'canvas', 'audio', 'video', 'object', 'embed', 'map', 'select', 'datalist', 'textarea', 'input']);
   const blockSelector = 'h1,h2,h3,h4,h5,h6,p,div,ul,ol,li,dl,table,blockquote,pre,section,article,header,footer,figure';
 
-  const collapse = (text: string) => text.replace(/[\s\u00A0]+/g, ' ');
+  // The characters of the frame placeholder never come from the page.
+  const stripMarkers = (text: string) => text.replace(/[\uE000\uE001]/g, '');
+  const collapse = (text: string) => stripMarkers(text).replace(/[\s\u00A0]+/g, ' ');
   const escapeText = (text: string) => md ? text.replace(/[\\`*\[\]]/g, '\\$&') : text;
-  const escapeLineStart = (text: string) => text.replace(/^(\d+)([.)]\s)/, '$1\\$2').replace(/^(#{1,6}\s|[-+]\s|>)/, '\\$1');
-  const linkTarget = (url: string) => url.replace(/[()\s]/g, c => c === '(' ? '%28' : c === ')' ? '%29' : encodeURIComponent(c));
+  // No line of page text can start a heading (also "###" with no space, and a line of "=" or "-" below
+  // a text line), a list item or a quote.
+  const escapeLineStart = (text: string) => text.replace(/^(\d+)([.)]\s)/, '$1\\$2').replace(/^(#|[-+]\s|>|=+\s*$|-+\s*$)/, '\\$1');
+  const linkTarget = (url: string) => stripMarkers(url).replace(/[()\s]/g, c => c === '(' ? '%28' : c === ')' ? '%29' : encodeURIComponent(c));
   const fence = (text: string) => '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map(run => run.length + 1)));
 
-  const isHidden = (element: Element, style: CSSStyleDeclaration) => {
+  const colorAlpha = (color: string) => {
+    if (color === 'transparent')
+      return 0;
+    const slash = color.lastIndexOf('/');
+    const alpha = slash !== -1 ? color.substring(slash + 1) : /^(rgba|hsla)\(/.test(color) ? color.split(',')[3] : undefined;
+    const value = alpha === undefined ? NaN : parseFloat(alpha) / (alpha.includes('%') ? 100 : 1);
+    return isNaN(value) ? 1 : value;
+  };
+
+  // The rule is "extract what a user can see". Returns 'hidden' for an element that is not rendered,
+  // and 'unseen' for an element that is rendered, but shows nothing: it is fully transparent, or it is
+  // a box with no area that clips its content (the usual pattern for text for screen readers only).
+  // Both hide the descendants too.
+  const hiddenReason = (element: Element, style: CSSStyleDeclaration, rect: DOMRect): 'hidden' | 'unseen' | undefined => {
     if (element.hasAttribute('hidden') || style.display === 'none' || style.contentVisibility === 'hidden')
-      return true;
-    if (element.getAttribute('aria-hidden') === 'true') {
-      // Rendered `aria-hidden` content is what a reader sees, skip it only when it is not painted.
-      const rect = element.getBoundingClientRect();
-      return rect.width <= 1 || rect.height <= 1 || style.opacity === '0';
+      return 'hidden';
+    const transparent = parseFloat(style.opacity) < minAlpha;
+    // Rendered `aria-hidden` content is what a reader sees, skip it only when it is not painted.
+    if (element.getAttribute('aria-hidden') === 'true' && (rect.width <= 1 || rect.height <= 1 || transparent))
+      return 'hidden';
+    if (transparent)
+      return 'unseen';
+    const hasBox = style.display !== 'inline' && style.display !== 'contents';
+    if (hasBox && ((rect.width <= 1 && style.overflowX !== 'visible') || (rect.height <= 1 && style.overflowY !== 'visible')))
+      return 'unseen';
+    return undefined;
+  };
+
+  const isHidden = (element: Element, style: CSSStyleDeclaration) => !!hiddenReason(element, style, element.getBoundingClientRect());
+
+  // A box that is fully to the left of the document origin, or above it, can never scroll into view.
+  // Content that is below or to the right of the viewport stays.
+  const isOutsideOfPage = (element: Element, rect: DOMRect) => {
+    if (!rect.width && !rect.height)
+      return false;
+    if ((rtl || rect.right + window.scrollX >= 0) && rect.bottom + window.scrollY >= 0)
+      return false;
+    // The slow path: the scroll offsets of all ancestors count, and a fixed box does not move with the page.
+    let scrollLeft = 0;
+    let scrollTop = 0;
+    let fixed = false;
+    for (let current: Element | null = element; current; current = current.parentElement || (current.getRootNode() as ShadowRoot).host || null) {
+      fixed = fixed || getComputedStyle(current).position === 'fixed';
+      if (current !== element && !fixed) {
+        scrollLeft += current.scrollLeft;
+        scrollTop += current.scrollTop;
+      }
     }
-    return false;
+    return (!rtl && rect.right + scrollLeft < 0) || rect.bottom + scrollTop < 0;
+  };
+
+  // The text of the element itself is not shown, a descendant can show its text again.
+  const isTextUnseen = (element: Element, style: CSSStyleDeclaration, rect: DOMRect) => {
+    if (parseFloat(style.fontSize) < minFontSize)
+      return true;
+    // Transparent text with a background that is clipped to the text, or with a shadow, is visible.
+    if (colorAlpha(style.color) < minAlpha && !/text/.test(style.backgroundClip + ' ' + style.webkitBackgroundClip) && style.textShadow === 'none')
+      return true;
+    return isOutsideOfPage(element, rect);
   };
 
   const childNodes = (element: Element): Node[] => {
@@ -87,7 +170,7 @@ export function extractContentInPage(arg: { root: Node | null, bodyOnly: boolean
     return [...element.childNodes];
   };
 
-  const createWriter = (parent: Writer | undefined, flat: boolean): Writer => ({ blocks: [], run: '', flat, visible: parent?.visible ?? true, link: flat ? '' : parent?.link ?? '' });
+  const createWriter = (parent: Writer | undefined, flat: boolean): Writer => ({ blocks: [], run: '', flat, visible: parent?.visible ?? true, unseen: parent?.unseen ?? false, link: flat ? '' : parent?.link ?? '' });
 
   const flush = (writer: Writer) => {
     let text = writer.run.replace(/ *\n */g, '\n').replace(/ {2,}/g, ' ').trim();
@@ -154,7 +237,12 @@ export function extractContentInPage(arg: { root: Node | null, bodyOnly: boolean
     const hasHead = !!table.tHead;
     let rowCount = 0;
     let sawDataRow = false;
-    for (const row of table.rows) {
+    // The grid stops at the limits, so that spans cannot make a small table cost much time and memory.
+    let cut = false;
+    let filledCells = 0;
+    const domRows = table.rows;
+    for (let domIndex = 0; domIndex < domRows.length && !cut; domIndex++) {
+      const row = domRows[domIndex];
       if (isHidden(row, getComputedStyle(row)) || isHidden(row.parentElement!, getComputedStyle(row.parentElement!)))
         continue;
       const rowIndex = rowCount++;
@@ -167,10 +255,18 @@ export function extractContentInPage(arg: { root: Node | null, bodyOnly: boolean
         allHeaderCells = allHeaderCells && cell.localName === 'th';
         while (gridRow[column] !== undefined)
           column++;
+        // A spanned cell repeats its text in every position that it covers. A span does not go
+        // past the last row or the last permitted column.
+        const wantedColSpan = Math.max(cell.colSpan || 1, 1);
+        const colSpan = Math.min(wantedColSpan, limits.maxTableColumns - column);
+        const rowSpan = Math.min(Math.max(cell.rowSpan || 1, 1), domRows.length - domIndex);
+        if (colSpan < 1 || filledCells + colSpan * rowSpan > limits.maxTableCells) {
+          cut = true;
+          break;
+        }
+        cut = cut || colSpan < wantedColSpan;
+        filledCells += colSpan * rowSpan;
         const text = inlineText(cell, writer).trim();
-        // A spanned cell repeats its text in every position that it covers.
-        const colSpan = Math.min(Math.max(cell.colSpan || 1, 1), 100);
-        const rowSpan = Math.min(Math.max(cell.rowSpan || 1, 1), 1000);
         for (let r = 0; r < rowSpan; r++) {
           const target = grid[rowIndex + r] = grid[rowIndex + r] || [];
           for (let c = 0; c < colSpan; c++)
@@ -182,9 +278,17 @@ export function extractContentInPage(arg: { root: Node | null, bodyOnly: boolean
       headerRows[rowIndex] = isHeader;
       sawDataRow = sawDataRow || !isHeader;
     }
+    const width = grid.slice(0, rowCount).reduce((max, row) => Math.max(max, row.length), 0);
+    if (rowCount * width > limits.maxTableCells) {
+      rowCount = Math.max(1, Math.floor(limits.maxTableCells / width));
+      cut = true;
+    }
     grid.length = rowCount;
-    const width = Math.max(0, ...grid.map(row => row.length));
     const result: ExtractedTable = { headers: [], rows: [] };
+    if (cut) {
+      result.truncated = true;
+      stats.tablesCut++;
+    }
     const caption = table.caption ? inlineText(table.caption, writer).trim() : '';
     if (caption)
       result.caption = caption;
@@ -217,7 +321,7 @@ export function extractContentInPage(arg: { root: Node | null, bodyOnly: boolean
       return data.caption || '';
     const lines: string[] = [];
     if (data.caption)
-      lines.push(data.caption, '');
+      lines.push(md ? escapeLineStart(data.caption) : data.caption, '');
     if (!md) {
       if (data.headers.length)
         lines.push(data.headers.join('\t'));
@@ -318,10 +422,13 @@ export function extractContentInPage(arg: { root: Node | null, bodyOnly: boolean
       tables.push({ headers: [], rows: [] });
       const data = tableData(element as HTMLTableElement, writer);
       tables[index] = data;
-      if (writer.flat)
+      if (writer.flat) {
         writer.run += ' ' + [data.caption || '', ...data.headers, ...data.rows.flat()].join(' ') + ' ';
-      else
+      } else {
         pushBlock(writer, renderTable(data), 'other');
+        if (data.truncated)
+          pushBlock(writer, `(The table above is cut at the limit of ${limits.maxTableCells} cells and ${limits.maxTableColumns} columns.)`, 'other');
+      }
       return;
     }
 
@@ -371,8 +478,8 @@ export function extractContentInPage(arg: { root: Node | null, bodyOnly: boolean
       case 'pre': {
         const code = element.querySelector('code');
         const language = /(?:^|\s)(?:language|lang)-([\w+#.-]+)/.exec((code || element).className || '')?.[1] ?? '';
-        const text = ((element as HTMLElement).innerText || element.textContent || '').replace(/^\n+/, '').replace(/\s+$/, '');
-        if (text)
+        const text = stripMarkers((element as HTMLElement).innerText || element.textContent || '').replace(/^\n+/, '').replace(/\s+$/, '');
+        if (text && writer.visible)
           pushBlock(writer, md ? `${fence(text)}${language}\n${text}\n${fence(text)}` : text, 'other');
         return;
       }
@@ -399,6 +506,8 @@ export function extractContentInPage(arg: { root: Node | null, bodyOnly: boolean
     if (node.nodeType === 3 /* Node.TEXT_NODE */) {
       if (writer.visible)
         writer.run += escapeText(collapse(node.nodeValue || ''));
+      else if (writer.unseen && (node.nodeValue || '').trim())
+        stats.unseenText++;
       return;
     }
     if (node.nodeType !== 1 /* Node.ELEMENT_NODE */)
@@ -408,32 +517,51 @@ export function extractContentInPage(arg: { root: Node | null, bodyOnly: boolean
     if (skippedTags.has(tag))
       return;
     const style = getComputedStyle(element);
-    if (isHidden(element, style))
+    const rect = element.getBoundingClientRect();
+    const reason = hiddenReason(element, style, rect);
+    if (reason) {
+      if (reason === 'unseen' && (element.textContent || '').trim())
+        stats.unseenText++;
       return;
+    }
+    const unseen = isTextUnseen(element, style, rect);
     if (tag === 'iframe' || tag === 'frame') {
       const index = arg.frames.indexOf(element);
-      if (index === -1 || writer.flat || style.visibility !== 'visible')
+      if (index === -1 || writer.flat || style.visibility !== 'visible' || unseen)
         return;
-      tables.push({ frame: index });
-      pushBlock(writer, `\uE000${index}\uE001`, 'other');
+      tables.push({ childFrame: index });
+      pushBlock(writer, `\uE000${arg.marker}:${index}\uE001`, 'other');
+      return;
+    }
+    // Each level of elements takes several stack frames, stop before the stack is full.
+    if (depth >= limits.maxElementDepth) {
+      stats.depthCut = true;
       return;
     }
     const wasVisible = writer.visible;
-    writer.visible = style.visibility === 'visible';
+    const wasUnseen = writer.unseen;
+    writer.visible = style.visibility === 'visible' && !unseen;
+    writer.unseen = unseen;
+    depth++;
     try {
       handleElement(element, style, writer);
     } finally {
+      depth--;
       writer.visible = wasVisible;
+      writer.unseen = wasUnseen;
     }
   };
 
+  // The id and the role come from the page: one line, short, and in quotes.
+  const isControl = (code: number) => code < 32 || (code >= 127 && code < 160);
+  const quote = (text: string) => JSON.stringify(collapse([...text.substring(0, 1000)].map(char => isControl(char.charCodeAt(0)) ? ' ' : char).join('')).trim().substring(0, 50).trim());
   const describe = (element: Element) => {
-    let result = element.localName;
+    let result = element.localName.replace(/[^\w:.-]/g, '').substring(0, 50);
     if (element.id)
-      result += '#' + element.id;
+      result += `[id=${quote(element.id)}]`;
     const role = element.getAttribute('role');
     if (role)
-      result += `[role=${role}]`;
+      result += `[role=${quote(role)}]`;
     return result;
   };
 
@@ -461,7 +589,19 @@ export function extractContentInPage(arg: { root: Node | null, bodyOnly: boolean
   }
 
   const writer = createWriter(undefined, false);
-  walk(root, writer);
+  try {
+    walk(root, writer);
+  } catch (error) {
+    // The stack is full before the depth limit, keep what was read.
+    if (!(error instanceof RangeError))
+      throw error;
+    stats.depthCut = true;
+  }
   flush(writer);
-  return { root: rootDescription, content: joinBlocks(writer.blocks, false), tables };
+  let content = joinBlocks(writer.blocks, false);
+  // Plain text has no escapes, but no line of it can make a markdown heading: a line that starts
+  // with "#", or a line of "=" or "-" below a text line.
+  if (!md)
+    content = content.replace(/^([ \t]*)(#|=+[ \t]*$|-+[ \t]*$)/gm, '$1\\$2');
+  return { root: rootDescription, content, tables, ...stats };
 }
