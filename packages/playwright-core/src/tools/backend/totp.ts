@@ -144,9 +144,9 @@ const totpFill = defineTabTool({
     if (!secret)
       throw new Error('The secrets file has no entry with this name. Pass the name of an entry of the file that is given with --secrets, not the seed.');
     const totp = parseTotpSecret(secret, params);
-    // The entry of the secrets file is hidden as a whole. Hide the seed inside an otpauth:// URI as well.
-    if (totp.seed !== secret)
-      tab.context.addDerivedSecret(params.secret, totp.seed, Infinity);
+    // The seed of an otpauth:// URI is hidden from the start. A secret with only a base32 value is known
+    // to be a seed from this call on, so its other forms (lower case, blocks of 4) are hidden from now on.
+    tab.context.addTotpSeed(params.secret, totp.seed);
 
     const delay = totpFillDelay(Date.now(), totp.period);
     if (delay)

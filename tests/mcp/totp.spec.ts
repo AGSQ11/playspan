@@ -18,7 +18,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
-import { test, expect } from './fixtures';
+import { test, expect, parseResponse } from './fixtures';
 import { tools } from '../../packages/playwright-core/lib/coreBundle';
 
 import type { TestServer } from '../config/testserver';
@@ -363,4 +363,58 @@ test('browser_totp_fill reports a secret that is not base32 without its value', 
     isError: true,
   });
   expect(JSON.stringify(response)).not.toContain('not-a-seed-0189');
+});
+
+// A page for the setup of two-factor authentication. It shows the seed for manual entry in the forms that sites use.
+function seedForms(seed: string): string[] {
+  const grouped = seed.match(/.{1,4}/g)!.join(' ');
+  return [seed, seed.toLowerCase(), grouped, grouped.toLowerCase()];
+}
+
+test('seed of an otpauth URI is hidden in all forms before the first fill', async ({ startClient, server }) => {
+  const seed = base32(seedKey);
+  const uri = `otpauth://totp/Example:alice?secret=${seed}&issuer=Example`;
+  const { client } = await startClient({ args: ['--caps=auth', '--secrets', await writeSecrets(`TOTP_URI="${uri}"`)] });
+  server.setContent('/', `
+    <title>Set up two-factor authentication</title>
+    <h1>Enter this key in your app</h1>
+    ${seedForms(seed).map(form => `<p>${form}</p>`).join('\n')}
+  `, 'text/html');
+
+  // No browser_totp_fill call was made.
+  const navigated = await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+  expect(navigated).toHaveResponse({
+    snapshot: expect.stringContaining('<secret>TOTP_URI</secret>'),
+  });
+  const snapshot = await client.callTool({ name: 'browser_snapshot' });
+  const evaluated = await client.callTool({ name: 'browser_evaluate', arguments: { function: '() => document.body.innerText' } });
+  const texts = [
+    parseResponse(navigated, test.info().outputPath()).snapshot,
+    JSON.stringify(navigated),
+    JSON.stringify(snapshot),
+    JSON.stringify(evaluated),
+  ];
+  for (const form of seedForms(seed)) {
+    for (const text of texts)
+      expect(text).not.toContain(form);
+  }
+  expect(parseResponse(snapshot).inlineSnapshot.match(/<secret>TOTP_URI<\/secret>/g)).toHaveLength(4);
+});
+
+test('seed with only a base32 value is hidden in all forms after a fill', async ({ startClient, server }) => {
+  const seed = base32(seedKey);
+  const { client } = await startClient({ args: ['--caps=auth', '--secrets', await writeSecrets(`TOTP_SEED=${seed}`)] });
+  server.setContent('/', `
+    <title>Set up two-factor authentication</title>
+    <input aria-label="Code">
+    ${seedForms(seed).map(form => `<p>${form}</p>`).join('\n')}
+  `, 'text/html');
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+  await client.callTool({ name: 'browser_totp_fill', arguments: { element: 'Code', target: 'e2', secret: 'TOTP_SEED' } });
+
+  const snapshot = await client.callTool({ name: 'browser_snapshot' });
+  for (const form of seedForms(seed))
+    expect(JSON.stringify(snapshot)).not.toContain(form);
+  // The four forms of the seed, and the code in the field.
+  expect(parseResponse(snapshot).inlineSnapshot.match(/<secret>TOTP_SEED<\/secret>/g)).toHaveLength(5);
 });

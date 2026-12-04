@@ -28,6 +28,7 @@ import { playwright } from '../../inprocess';
 import { dedent, languageGeneratorId, secretCode } from './codegen';
 import { isInSiteMemoryDir } from './siteMemory';
 import { Tab } from './tab';
+import { otpauthSeed, totpSeedForms } from './totpSeed';
 import { throwIfExecutableMissing } from '../utils/browserErrors';
 
 import type { BrowserContextEx } from './browserContextEx';
@@ -171,6 +172,13 @@ export class Context {
     // The value ends where a URL would end inside markdown, YAML or JSON.
     if (redactUrlParams?.length)
       this._redactUrlParamsRegex = new RegExp(`([?&#](?:${redactUrlParams.map(escapeRegExp).join('|')})=)[^&#\\s"'<>()\\[\\]\`\\\\]+`, 'gi');
+    // The whole value of a secret is hidden. A page with the setup of two-factor authentication shows
+    // only the seed that is inside an otpauth:// URI, so the seed is hidden from the start too.
+    for (const [secretName, secretValue] of Object.entries(this.config.secrets ?? {})) {
+      const seed = otpauthSeed(secretValue ?? '');
+      if (seed)
+        this.addTotpSeed(secretName, seed);
+    }
     testDebug('create context');
     process.on('unhandledRejection', this._onUnhandledRejection);
   }
@@ -556,6 +564,12 @@ export class Context {
   addDerivedSecret(secretName: string, value: string, expires: number) {
     this._derivedSecrets = this._derivedSecrets.filter(secret => secret.expires > Date.now() && secret.value !== value);
     this._derivedSecrets.push({ name: secretName, value, expires });
+  }
+
+  // Hides a base32 seed in the forms in which a page can show it. These values do not expire.
+  addTotpSeed(secretName: string, seed: string) {
+    for (const form of totpSeedForms(seed))
+      this.addDerivedSecret(secretName, form, Infinity);
   }
 
   redactSecrets(text: string): string {

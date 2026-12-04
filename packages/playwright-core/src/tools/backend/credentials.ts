@@ -15,12 +15,15 @@
  */
 
 import fs from 'fs';
+import os from 'os';
 
 import * as z from 'zod';
 import { escapeWithQuotes } from '@isomorphic/stringUtils';
 import { defineTool } from './tool';
+import { isSuitableOutputDirectory, outputDir } from './context';
 
 import type * as playwright from '../../..';
+import type { Context } from './context';
 
 // These tools wrap the Credentials API of the browser context, a virtual WebAuthn authenticator.
 
@@ -28,9 +31,26 @@ type VirtualCredential = Awaited<ReturnType<playwright.Credentials['create']>>;
 
 const installedContexts = new WeakSet<playwright.BrowserContext>();
 
-// The private key is not a part of a response. Only browser_credentials_get writes it, and only into a file in the output directory.
+// The private key is not a part of a response. Only browser_credentials_export writes it, and only into a file in the output directory.
 function renderCredential(credential: VirtualCredential): string {
   return `- id: ${credential.id}, rpId: ${credential.rpId}, userHandle: ${credential.userHandle}, signCount: ${credential.signCount}, publicKey: ${credential.publicKey}`;
+}
+
+// Without a usable workspace, the output directory is in the temporary directory, which other users can read.
+// The directory for a file with private keys must belong to this user and must be closed to other users.
+async function makeTemporaryOutputDirPrivate(context: Context) {
+  if (context.config.outputDir || isSuitableOutputDirectory(context.options, context.options.cwd))
+    return;
+  const dir = outputDir(context.options);
+  if (!dir.startsWith(os.tmpdir()))
+    return;
+  await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+  const stat = await fs.promises.lstat(dir);
+  const uid = process.getuid?.();
+  if (!stat.isDirectory() || (uid !== undefined && stat.uid !== uid))
+    throw new Error(`The output directory ${dir} does not belong to the user of this server, so the passkeys are not saved there. Start the server with --output-dir.`);
+  if (stat.mode & 0o077)
+    await fs.promises.chmod(dir, 0o700);
 }
 
 function countPasskeys(count: number): string {
@@ -50,7 +70,7 @@ function parseCredentialsFile(text: string): VirtualCredential[] {
     const credential = item as Partial<VirtualCredential> | null;
     const strings = [credential?.id, credential?.rpId, credential?.userHandle, credential?.privateKey, credential?.publicKey];
     if (!credential || !strings.every(value => typeof value === 'string' && value) || (credential.signCount !== undefined && typeof credential.signCount !== 'number'))
-      throw new Error('Each passkey in the file needs the "id", "rpId", "userHandle", "privateKey" and "publicKey" strings, as saved by browser_credentials_get.');
+      throw new Error('Each passkey in the file needs the "id", "rpId", "userHandle", "privateKey" and "publicKey" strings, as saved by browser_credentials_export.');
     credentials.push(credential as VirtualCredential);
   }
   return credentials;
@@ -82,10 +102,10 @@ const credentialsCreate = defineTool({
   schema: {
     name: 'browser_credentials_create',
     title: 'Create or import passkeys',
-    description: 'Add a passkey to the virtual WebAuthn authenticator. Pass rpId to create a new passkey with a new key pair. Pass filename to import the passkeys of a file that browser_credentials_get saved.',
+    description: 'Add a passkey to the virtual WebAuthn authenticator. Pass rpId to create a new passkey with a new key pair. Pass filename to import the passkeys of a file that browser_credentials_export saved.',
     inputSchema: z.object({
       rpId: z.string().optional().describe('Relying party id, typically the domain of the site, for example "example.com". With filename, only the passkeys of this relying party are imported.'),
-      filename: z.string().optional().describe('JSON file with the passkeys to import, as saved by browser_credentials_get. Relative file names are resolved against the workspace root.'),
+      filename: z.string().optional().describe('JSON file with the passkeys to import, as saved by browser_credentials_export. Relative file names are resolved against the workspace root.'),
     }),
     type: 'action',
   },
@@ -120,12 +140,11 @@ const credentialsGet = defineTool({
 
   schema: {
     name: 'browser_credentials_get',
-    title: 'List or save passkeys',
-    description: 'List the passkeys of the virtual WebAuthn authenticator: the passkeys that browser_credentials_create added and the passkeys that pages registered. The list has no private keys. Pass save to write the passkeys with their private keys to a file in the output directory.',
+    title: 'List passkeys',
+    description: 'List the passkeys of the virtual WebAuthn authenticator: the passkeys that browser_credentials_create added and the passkeys that pages registered. The list has no private keys.',
     inputSchema: z.object({
       rpId: z.string().optional().describe('Only return the passkeys of this relying party id'),
       id: z.string().optional().describe('Only return the passkey with this base64url-encoded credential id'),
-      save: z.boolean().optional().describe('Save the passkeys with their private keys to a JSON file in the output directory and do not list them. Use the file with browser_credentials_create to import them later.'),
     }),
     type: 'readOnly',
   },
@@ -135,18 +154,41 @@ const credentialsGet = defineTool({
     const credentials = await browserContext.credentials.get({ rpId: params.rpId, id: params.id });
     const filter = JSON.stringify({ rpId: params.rpId, id: params.id });
     response.addCode(`await page.context().credentials.get(${filter === '{}' ? '' : filter});`);
-    if (params.save) {
-      // Without a suggested name, the file is always in the output directory.
-      const resolvedFile = await response.resolveClientOutputFile({ prefix: 'credentials', ext: 'json' }, 'Credentials');
-      response.addTextResult(`Saved ${countPasskeys(credentials.length)} with the private keys. Keep the file secret.`);
-      // A buffer is written as is. The redaction of secrets must not change the keys.
-      await response.addFileResult(resolvedFile, Buffer.from(JSON.stringify(credentials, null, 2), 'utf-8'));
-      return;
-    }
     if (!credentials.length)
       response.addTextResult('No passkeys found');
     for (const credential of credentials)
       response.addTextResult(renderCredential(credential));
+  },
+});
+
+// This tool writes private keys, so it is not a read-only tool. A client can run read-only tools without a question to the user.
+const credentialsExport = defineTool({
+  capability: 'auth',
+
+  schema: {
+    name: 'browser_credentials_export',
+    title: 'Save passkeys with private keys',
+    description: 'Save the passkeys of the virtual WebAuthn authenticator with their private keys to a JSON file in the output directory. Use the file with browser_credentials_create to import the passkeys later. The file holds private keys; gate this tool with --require-approval when the agent runs unattended.',
+    inputSchema: z.object({
+      rpId: z.string().optional().describe('Only save the passkeys of this relying party id'),
+      id: z.string().optional().describe('Only save the passkey with this base64url-encoded credential id'),
+    }),
+    type: 'action',
+  },
+
+  handle: async (context, params, response) => {
+    const browserContext = await context.currentBrowserContext();
+    const credentials = await browserContext.credentials.get({ rpId: params.rpId, id: params.id });
+    await makeTemporaryOutputDirPrivate(context);
+    // Without a suggested name, the file is always in the output directory.
+    const resolvedFile = await response.resolveClientOutputFile({ prefix: 'credentials', ext: 'json' }, 'Credentials');
+    // Only the user of the server can read the file. The file is new, an existing file is not written to.
+    // The text is written as is: the redaction of secrets must not change the keys.
+    await fs.promises.writeFile(resolvedFile.fileName, JSON.stringify(credentials, null, 2), { mode: 0o600, flag: 'wx' });
+    response.addTextResult(`Saved ${countPasskeys(credentials.length)} with the private keys. Keep the file secret.`);
+    await response.addFileResult(resolvedFile, null);
+    const filter = JSON.stringify({ rpId: params.rpId, id: params.id });
+    response.addCode(`await page.context().credentials.get(${filter === '{}' ? '' : filter});`);
   },
 });
 
@@ -180,5 +222,6 @@ export default [
   credentialsInstall,
   credentialsCreate,
   credentialsGet,
+  credentialsExport,
   credentialsDelete,
 ];

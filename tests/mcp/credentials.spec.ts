@@ -16,6 +16,7 @@
 
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
 import { test, expect } from './fixtures';
@@ -126,7 +127,7 @@ function listedCredentials(response: Awaited<ReturnType<Client['callTool']>>): L
   return [...matches].map(match => ({ id: match[1], rpId: match[2], userHandle: match[3], signCount: +match[4], publicKey: match[5] }));
 }
 
-// The path of the file that browser_credentials_get saved, as the response prints it.
+// The path of the file that browser_credentials_export saved, as the response prints it.
 function savedFile(response: Awaited<ReturnType<Client['callTool']>>): string {
   return responseText(response).match(/^- \[Credentials\]\((.+)\)$/m)![1];
 }
@@ -232,18 +233,21 @@ test('browser_credentials_get filters by rpId and id', async ({ client }) => {
   });
 });
 
-test('browser_credentials_get writes the private keys to a file in the output dir only', async ({ startClient }, testInfo) => {
+test('browser_credentials_export writes the private keys to a file in the output dir only', async ({ startClient }, testInfo) => {
   const outputDir = testInfo.outputPath('output');
   const { client } = await startClient({ args: ['--output-dir', outputDir] });
   const created = await client.callTool({ name: 'browser_credentials_create', arguments: { rpId: 'example.com' } });
   const listed = await client.callTool({ name: 'browser_credentials_get' });
-  const saved = await client.callTool({ name: 'browser_credentials_get', arguments: { save: true } });
+  const saved = await client.callTool({ name: 'browser_credentials_export' });
   expect(saved).toHaveResponse({
     result: expect.stringMatching(/^Saved 1 passkey with the private keys\. Keep the file secret\.\n- \[Credentials\]\(output[/\\]credentials-[\w-]+\.json\)$/),
   });
 
   const file = testInfo.outputPath(savedFile(saved));
   expect(path.dirname(file)).toBe(outputDir);
+  // Only the user of the server can read the file.
+  if (process.platform !== 'win32')
+    expect((await fs.promises.stat(file)).mode & 0o777).toBe(0o600);
   const [credential] = JSON.parse(await fs.promises.readFile(file, 'utf-8'));
   expect(credential).toEqual({
     ...listedCredentials(created)[0],
@@ -269,7 +273,7 @@ test('browser_credentials_create imports the passkeys of a file into a new brows
   await expect.poll(() => registrations).toHaveLength(1);
   const [registered] = listedCredentials(await setupClient.callTool({ name: 'browser_credentials_get' }));
   // The second browser gets the path of the file as the response of the first browser prints it.
-  const file = savedFile(await setupClient.callTool({ name: 'browser_credentials_get', arguments: { save: true } }));
+  const file = savedFile(await setupClient.callTool({ name: 'browser_credentials_export', arguments: { rpId: 'localhost' } }));
   await setupClient.close();
 
   const { client } = await startClient({ clientName: 'reuse', args: ['--isolated'] });
@@ -320,7 +324,7 @@ test('browser_credentials_create does not show the content of a file that it can
   await fs.promises.writeFile(file, `[{ "id": "Y3JlZGVudGlhbA", "privateKey": "c2VjcmV0LWtleQ" }]`);
   const missingFields = await client.callTool({ name: 'browser_credentials_create', arguments: { filename: file } });
   expect(missingFields).toHaveResponse({
-    error: 'Error: Each passkey in the file needs the "id", "rpId", "userHandle", "privateKey" and "publicKey" strings, as saved by browser_credentials_get.',
+    error: 'Error: Each passkey in the file needs the "id", "rpId", "userHandle", "privateKey" and "publicKey" strings, as saved by browser_credentials_export.',
     isError: true,
   });
   expect(responseText(missingFields)).not.toContain('c2VjcmV0LWtleQ');
@@ -350,4 +354,37 @@ test('browser_credentials_delete reports an id that does not exist', async ({ cl
   expect(await client.callTool({ name: 'browser_credentials_delete', arguments: { id: 'bWlzc2luZw' } })).toHaveResponse({
     result: 'Passkey "bWlzc2luZw" not found',
   });
+});
+
+test('browser_credentials_export is not a read-only tool', async ({ client }) => {
+  const { tools } = await client.listTools();
+  const readOnly = (name: string) => tools.find(tool => tool.name === name)!.annotations!.readOnlyHint;
+  // A client can run read-only tools without a question to the user.
+  expect(readOnly('browser_credentials_get')).toBe(true);
+  expect(readOnly('browser_credentials_export')).toBe(false);
+  expect(tools.find(tool => tool.name === 'browser_credentials_get')!.inputSchema.properties).not.toHaveProperty('save');
+});
+
+test('browser_credentials_export makes the output dir in the temporary directory private', async ({ startClient }, testInfo) => {
+  test.skip(process.platform === 'win32', 'File modes are not used on Windows');
+  // The file system root is not a workspace, so the server puts its output into the temporary directory.
+  // The browser needs a short path for its files, so the directory is not in the output directory of the test.
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'pw-'));
+  try {
+    await fs.promises.mkdir(path.join(tmpDir, '.playwright-mcp'), { mode: 0o755 });
+    const { client } = await startClient({ cwd: '/', env: { TMPDIR: tmpDir }, args: ['--isolated'] });
+    await client.callTool({ name: 'browser_credentials_create', arguments: { rpId: 'example.com' } });
+
+    const saved = await client.callTool({ name: 'browser_credentials_export' });
+    expect(saved).toHaveResponse({
+      result: expect.stringContaining('Saved 1 passkey with the private keys.'),
+    });
+    const file = path.resolve('/', savedFile(saved));
+    expect(path.dirname(file)).toBe(path.join(tmpDir, '.playwright-mcp'));
+    expect((await fs.promises.stat(path.dirname(file))).mode & 0o777).toBe(0o700);
+    expect((await fs.promises.stat(file)).mode & 0o777).toBe(0o600);
+    await client.close();
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
 });

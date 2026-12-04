@@ -69,6 +69,7 @@ test('test capabilities (auth)', async ({ startClient }) => {
     'browser_credentials_install',
     'browser_credentials_create',
     'browser_credentials_get',
+    'browser_credentials_export',
     'browser_credentials_delete',
   ]));
 });
