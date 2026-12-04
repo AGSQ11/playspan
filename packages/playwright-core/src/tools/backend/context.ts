@@ -57,6 +57,7 @@ export type ContextConfig = {
   outputMaxSize?: number;
   maxResponseSize?: number;
   markUntrusted?: boolean;
+  requireApproval?: string[];
   saveSession?: boolean;
   secrets?: Record<string, string>;
   redactUrlParams?: string[];
@@ -76,7 +77,10 @@ export type ContextConfig = {
   settleMode?: 'fixed' | 'dom';
   recoverStaleRefs?: boolean;
   browser?: {
+    launchOptions?: { headless?: boolean };
     contextOptions?: playwrightTypes.BrowserContextOptions;
+    cdpEndpoint?: string;
+    remoteEndpoint?: string;
     initScript?: string[];
     initPage?: string[];
   };

@@ -208,6 +208,15 @@ export type Config = {
   redactUrlParams?: string[];
 
   /**
+   * Names of the tools that run only after the user approves the call, for example `browser_click`.
+   * A name that ends with `*` matches all tools with that prefix, for example `browser_cookie_*`.
+   * The server asks through MCP elicitation and shows the tool name, the arguments and the page URL.
+   * The tool does not run when the user does not approve, when there is no answer, or when the
+   * client does not support elicitation.
+   */
+  requireApproval?: string[];
+
+  /**
    * The directory for automatically named output files, for example a screenshot taken without an
    * explicit file name. Files with an explicit name are resolved against the workspace root instead
    * and are not affected by this option.

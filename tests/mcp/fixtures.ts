@@ -21,7 +21,7 @@ import { chromium } from 'playwright';
 import { test as baseTest, expect as baseExpect } from '@playwright/test';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { ElicitRequestSchema, ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { TestServer } from '../config/testserver';
 import { serverFixtures } from '../config/serverFixtures';
 import { tools } from '../../packages/playwright-core/lib/coreBundle';
@@ -33,6 +33,7 @@ import type { CommonFixtures, CommonWorkerFixtures } from '../config/commonFixtu
 import type { Config } from '../../packages/playwright-core/src/tools/mcp/config.d';
 import type { BrowserContext } from 'playwright';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { ElicitRequest, ElicitResult } from '@modelcontextprotocol/sdk/types.js';
 import type { Stream } from 'stream';
 import type { ServerFixtures, ServerWorkerOptions } from '../config/serverFixtures';
 
@@ -59,6 +60,8 @@ export type StartClient = (options?: {
   config?: Config | string,
   roots?: { name: string, uri: string }[],
   rootsResponseDelay?: number,
+  // Declares the elicitation capability and answers the elicitation requests of the server.
+  elicitation?: (params: ElicitRequest['params']) => ElicitResult | Promise<ElicitResult>,
   env?: NodeJS.ProcessEnv,
   noTimeoutForTest?: boolean,
 }) => Promise<{ client: Client, stderr: () => string }>;
@@ -127,7 +130,13 @@ export const test = serverTest.extend<TestFixtures & TestOptions, WorkerFixtures
       if (options?.omitArgs)
         args = args.filter(arg => !options.omitArgs?.includes(arg));
 
-      const client = new Client({ name: options?.clientName ?? 'test', version: '1.0.0' }, options?.roots ? { capabilities: { roots: {} } } : undefined);
+      const capabilities = {
+        ...(options?.roots ? { roots: {} } : {}),
+        ...(options?.elicitation ? { elicitation: {} } : {}),
+      };
+      const client = new Client({ name: options?.clientName ?? 'test', version: '1.0.0' }, Object.keys(capabilities).length ? { capabilities } : undefined);
+      if (options?.elicitation)
+        client.setRequestHandler(ElicitRequestSchema, request => options.elicitation!(request.params));
       if (options?.roots) {
         client.setRequestHandler(ListRootsRequestSchema, async request => {
           if (options.rootsResponseDelay)

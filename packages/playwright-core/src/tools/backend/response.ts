@@ -20,6 +20,7 @@ import path from 'path';
 import debug from 'debug';
 import { actionInContext, codeframeForLanguage, renderCode, substituteSecrets } from './codegen';
 import { renderModalStates } from './tab';
+import { detectCaptcha, renderCaptchaNote } from './captcha';
 import { renderWebMCPToolsYaml, webmcpToolsJSON } from './webmcp';
 import { incrementalSnapshotLegend, unchangedSnapshotMessage } from './snapshotDiff';
 import { UntrustedMarker, untrustedCodeNote, untrustedFileNote } from './untrusted';
@@ -69,6 +70,7 @@ export class Response {
   private _includeSnapshotDepth: number | undefined;
   private _includeSnapshotBoxes: boolean | undefined;
   private _isClose: boolean = false;
+  private _reportsPageState = false;
 
   readonly toolName: string;
   readonly toolArgs: Record<string, any>;
@@ -195,11 +197,13 @@ export class Response {
   }
 
   setIncludeSnapshot() {
+    this._reportsPageState = true;
     this._includeSnapshot = this._context.config.snapshot?.mode ?? 'full';
     this._includeSnapshotBoxes = this._context.config.snapshot?.boxes;
   }
 
   setIncludeFullSnapshot(includeSnapshotFileName?: string, root?: playwright.Locator, depth?: number, boxes?: boolean) {
+    this._reportsPageState = true;
     this._includeSnapshot = 'explicit';
     this._includeSnapshotFileName = includeSnapshotFileName;
     this._includeSnapshotDepth = depth;
@@ -450,6 +454,13 @@ export class Response {
       addSection('Modal state', renderModalStates(this._context.config, tabSnapshot.modalStates));
     }
 
+    // Tell about a CAPTCHA after the tools that report the page state. An open dialog blocks the check.
+    if (tabSnapshot && !tabSnapshot.modalStates.length && this._reportsPageState) {
+      const captchaProvider = await detectCaptcha(this._context.currentTabOrDie());
+      if (captchaProvider)
+        addSection('CAPTCHA', renderCaptchaNote(this._context.config, captchaProvider));
+    }
+
     // Handle tab snapshot and WebMCP tools.
     if (tabSnapshot && this._includeSnapshot !== 'none') {
       const webmcpListing = this._context.currentTab()?.webmcpTools();
@@ -601,6 +612,7 @@ export function parseResponse(response: CallToolResult, cwd?: string) {
   const events = sections.get('Events');
   const modalState = sections.get('Modal state');
   const paused = sections.get('Paused');
+  const captcha = sections.get('CAPTCHA');
   const codeNoFrame = code?.replace(/^```(?:js|python|java|csharp)\n/, '').replace(/\n```$/, '');
   const isError = response.isError;
   const attachments = response.content.length > 1 ? response.content.slice(1) : undefined;
@@ -632,6 +644,7 @@ export function parseResponse(response: CallToolResult, cwd?: string) {
     events,
     modalState,
     paused,
+    captcha,
     isError,
     attachments,
     text,

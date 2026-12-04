@@ -165,6 +165,7 @@ const longhandTypes: Record<string, LonghandType> = {
   'capabilities': 'string[]',
   'recoverStaleRefs': 'boolean',
   'redactUrlParams': 'string[]',
+  'requireApproval': 'string[]',
   'saveSession': 'boolean',
   'saveVideo': 'size',
   'settleMode': 'string',

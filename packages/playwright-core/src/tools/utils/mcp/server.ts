@@ -23,7 +23,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { startMcpHttpServer } from './http';
 import { toMcpTool } from './tool';
 
-import type { CallToolResult, CallToolRequest, Root, Tool } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult, CallToolRequest, ElicitRequestFormParams, ElicitResult, RequestId, Root, Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 export type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 export type { Tool, CallToolResult, CallToolRequest, Root } from '@modelcontextprotocol/sdk/types.js';
@@ -38,9 +38,18 @@ export type ClientInfo = {
   clientName: string;
 };
 
+export type ElicitParams = Pick<ElicitRequestFormParams, 'message' | 'requestedSchema'>;
+export type { ElicitResult };
+
+// The requests that a tool call can send to the connected MCP client.
+export type ClientRequests = {
+  // Not set when the client did not declare the form elicitation capability.
+  elicit?: (params: ElicitParams, options?: { signal?: AbortSignal, timeout?: number }) => Promise<ElicitResult>;
+};
+
 export interface ServerBackend {
   initialize?(clientInfo: ClientInfo): Promise<void>;
-  callTool(name: string, args: CallToolRequest['params']['arguments'], signal: AbortSignal): Promise<CallToolResult>;
+  callTool(name: string, args: CallToolRequest['params']['arguments'], signal: AbortSignal, client?: ClientRequests): Promise<CallToolResult>;
   dynamicTools?(): Tool[];
   on?(event: 'dynamictoolschange', listener: () => void): void;
   dispose?(): Promise<void>;
@@ -111,7 +120,7 @@ export function createServer(name: string, version: string, factory: ServerBacke
       }
 
       const backend = await backendPromise;
-      const toolResult = await backend.callTool(request.params.name, request.params.arguments || {}, extra.signal);
+      const toolResult = await backend.callTool(request.params.name, request.params.arguments || {}, extra.signal, clientRequests(server, extra.requestId));
       const mergedResult = mergeTextParts(toolResult);
       serverDebugResponse('callResult', mergedResult);
       return mergedResult;
@@ -123,6 +132,15 @@ export function createServer(name: string, version: string, factory: ServerBacke
     }
   });
   return server;
+}
+
+function clientRequests(server: ServerType, requestId: RequestId): ClientRequests {
+  if (!server.getClientCapabilities()?.elicitation?.form)
+    return {};
+  return {
+    // The related request id routes the request through the response stream of the tool call in the HTTP transport.
+    elicit: (params, options) => server.elicitInput({ mode: 'form', ...params }, { ...options, relatedRequestId: requestId }),
+  };
 }
 
 const initializeServer = async (server: ServerType, factory: ServerBackendFactory, transportInitialized: Promise<void>): Promise<ServerBackend> => {

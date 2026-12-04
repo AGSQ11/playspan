@@ -19,6 +19,7 @@ import type { Context } from './context';
 import type * as playwright from '../../..';
 import type { Tab } from './tab';
 import type { Response } from './response';
+import type { ClientRequests } from '../utils/mcp/server';
 
 export type { CallToolResult, CallToolRequest } from '@modelcontextprotocol/sdk/types.js';
 
@@ -52,7 +53,7 @@ export type Tool<Input extends z.Schema = z.Schema> = {
   capability: ToolCapability;
   skillOnly?: boolean;
   schema: ToolSchema<Input>;
-  handle: (context: Context, params: z.output<Input>, response: Response, signal?: AbortSignal) => Promise<void>;
+  handle: (context: Context, params: z.output<Input>, response: Response, signal?: AbortSignal, client?: ClientRequests) => Promise<void>;
 };
 
 export function defineTool<Input extends z.Schema>(tool: Tool<Input>): Tool<Input> {

@@ -20,7 +20,8 @@ import { commaSeparatedList, defaultCodegenLanguage, dotenvFileLoader, enumParse
 import { setupExitWatchdog } from './watchdog';
 import { connectToBrowserEndpoint, createBrowserWithInfo, createIdleTimer } from './browserFactory';
 import { BrowserBackend } from '../backend/browserBackend';
-import { filteredTools } from '../backend/tools';
+import { browserTools, filteredTools } from '../backend/tools';
+import { validateRequireApproval } from '../backend/approval';
 import { testDebug } from './log';
 import { packageJSON } from '../../package';
 
@@ -81,6 +82,7 @@ export function decorateMCPCommand(command: Command) {
       .option('--proxy-server <proxy>', 'specify proxy server, for example "http://myproxy:3128", "http://user:password@myproxy:3128" or "socks5://myproxy:8080"')
       .option('--recover-stale-refs', 'when an element reference is not in the current page snapshot any more, find the element again by its role and accessible name. This is done only when that role and name identified exactly one element in the same frame of the last full snapshot, and identify exactly one element now, with the same named ancestors, dialogs and list item or table row text around it. The response says which reference replaced the old one.')
       .option('--redact-url-params <names>', 'comma-separated list of URL query and fragment parameter names, for example "access_token,code", whose values are replaced with <redacted> in the tool responses.', commaSeparatedList)
+      .option('--require-approval <tools>', 'comma-separated list of tool names that run only after the user approves the call through MCP elicitation, for example "browser_click,browser_cookie_*". A name that ends with * matches all tools with that prefix. The tool does not run when the user does not approve or when the client does not support elicitation.', commaSeparatedList)
       .addOption(new ProgramOption('--remote-header <headers...>', 'headers to send with the remote endpoint connect request, multiple can be specified.').argParser(headerParser).hideHelp())
       .option('--sandbox', 'enable the sandbox for all process types that are normally not sandboxed.')
       .option('--save-session', 'Whether to save the Playwright MCP session into the output directory.')
@@ -113,6 +115,7 @@ export function decorateMCPCommand(command: Command) {
 
         const config = await resolveCLIConfigForMCP(options);
         const tools = filteredTools(config);
+        validateRequireApproval(config.requireApproval, browserTools.filter(tool => !tool.skillOnly).map(tool => tool.schema.name));
         const useSharedBrowser = config.sharedBrowserContext || config.browser.isolated;
         let sharedBrowserPromise: Promise<BrowserWithInfo> | undefined;
         let clientCount = 0;

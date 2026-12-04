@@ -15,7 +15,8 @@
  */
 
 import { resolveConfig } from './config';
-import { filteredTools } from '../backend/tools';
+import { browserTools, filteredTools } from '../backend/tools';
+import { validateRequireApproval } from '../backend/approval';
 import { createBrowserWithInfo } from './browserFactory';
 import { BrowserBackend } from '../backend/browserBackend';
 import { createServer } from '../utils/mcp/server';
@@ -29,6 +30,7 @@ import type { Config } from './config.d';
 export async function createConnection(userConfig: Config = {}, contextGetter?: () => Promise<BrowserContext>): Promise<Server> {
   const config = await resolveConfig(userConfig);
   const tools = filteredTools(config);
+  validateRequireApproval(config.requireApproval, browserTools.filter(tool => !tool.skillOnly).map(tool => tool.schema.name));
   const backendFactory: ServerBackendFactory = {
     name: 'api',
     nameInConfig: 'api',

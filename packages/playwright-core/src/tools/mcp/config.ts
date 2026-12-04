@@ -77,6 +77,7 @@ export type CLIOptions = {
   recoverStaleRefs?: boolean;
   redactUrlParams?: string[];
   remoteHeader?: Record<string, string>;
+  requireApproval?: string[];
   saveSession?: boolean;
   secrets?: Record<string, string>;
   sharedBrowserContext?: boolean;
@@ -440,6 +441,7 @@ function configFromCLIOptions(cliOptions: CLIOptions): Config & { configFile?: s
     recoverStaleRefs: cliOptions.recoverStaleRefs,
     redactUrlParams: cliOptions.redactUrlParams,
     settleMode: cliOptions.settleMode,
+    requireApproval: cliOptions.requireApproval,
     sharedBrowserContext: cliOptions.sharedBrowserContext,
     snapshot: cliOptions.snapshotMode || cliOptions.snapshotBoxes !== undefined ? { mode: cliOptions.snapshotMode, boxes: cliOptions.snapshotBoxes } : undefined,
     outputDir: cliOptions.outputDir,
@@ -525,6 +527,7 @@ export function configFromEnv(env?: NodeJS.ProcessEnv): Config & { configFile?: 
   options.recoverStaleRefs = envToBoolean(e.PLAYWRIGHT_MCP_RECOVER_STALE_REFS);
   options.redactUrlParams = commaSeparatedList(e.PLAYWRIGHT_MCP_REDACT_URL_PARAMS);
   options.remoteHeader = headerParser(envToString(e.PLAYWRIGHT_MCP_REMOTE_HEADERS));
+  options.requireApproval = commaSeparatedList(e.PLAYWRIGHT_MCP_REQUIRE_APPROVAL);
   options.secrets = dotenvFileLoader(e.PLAYWRIGHT_MCP_SECRETS_FILE);
   if (e.PLAYWRIGHT_MCP_SETTLE_MODE)
     options.settleMode = enumParser<'fixed' | 'dom'>('--settle-mode', ['fixed', 'dom'], e.PLAYWRIGHT_MCP_SETTLE_MODE);

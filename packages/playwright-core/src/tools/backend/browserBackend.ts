@@ -21,6 +21,8 @@ import debug from 'debug';
 import { Context } from './context';
 import { Response } from './response';
 import { SessionLog } from './sessionLog';
+import { askHumanToolName } from './askHuman';
+import { requestApproval, requiresApproval } from './approval';
 import type { ContextConfig } from './context';
 import type { IdleTimer } from './idleTimer';
 import type * as playwright from '../../..';
@@ -86,7 +88,7 @@ export class BrowserBackend extends EventEmitter<{ disconnected: [], dynamictool
     await this._disposeCallback?.().catch(e => debug('pw:tools:error')(e));
   }
 
-  async callTool(name: string, rawArguments: mcpServer.CallToolRequest['params']['arguments'] & { _meta?: Record<string, any> } = {}, signal?: AbortSignal): Promise<mcpServer.CallToolResult> {
+  async callTool(name: string, rawArguments: mcpServer.CallToolRequest['params']['arguments'] & { _meta?: Record<string, any> } = {}, signal?: AbortSignal, client?: mcpServer.ClientRequests): Promise<mcpServer.CallToolResult> {
     this._idleTimer?.poke();
     const json = !!rawArguments._meta?.json;
     const formatError = (message: string): mcpServer.CallToolResult => ({
@@ -112,7 +114,7 @@ export class BrowserBackend extends EventEmitter<{ disconnected: [], dynamictool
         }
         throw error;
       }
-      handle = (params, response) => tool.handle(context, params, response, signal);
+      handle = (params, response) => tool.handle(context, params, response, signal, client);
     } else {
       const webmcpTool = context.currentWebMCPTools().find(tool => tool.schema.name === name);
       if (!webmcpTool)
@@ -121,6 +123,17 @@ export class BrowserBackend extends EventEmitter<{ disconnected: [], dynamictool
       parsedArguments = { ...rawArguments };
       delete parsedArguments._meta;
       handle = webmcpTool.handle;
+    }
+
+    // The approval gate. Each tool call passes through here, so no tool can skip it.
+    // The ask tool is the way to reach the user, a gate on it only asks the user twice.
+    if (name !== askHumanToolName && requiresApproval(context.config.requireApproval, name)) {
+      const refusal = await requestApproval(context, name, parsedArguments, client, signal);
+      if (refusal) {
+        const refusalResult = formatError(refusal);
+        this._sessionLog?.logResponse(name, parsedArguments, refusalResult);
+        return refusalResult;
+      }
     }
 
     const cwd = rawArguments._meta?.cwd;
