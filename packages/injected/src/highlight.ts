@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { actionCursorMoveDuration } from '@isomorphic/actionCursor';
 import { asLocator } from '@isomorphic/locatorGenerators';
 import { stringifySelector } from '@isomorphic/selectorParser';
 
@@ -115,6 +116,12 @@ export class Highlight {
       return;
     if (!this._injectedScript.document.documentElement.contains(this._glassPaneElement) || this._glassPaneElement.nextElementSibling)
       this._injectedScript.document.documentElement.appendChild(this._glassPaneElement);
+    // The zoom of the root element also applies to the pane. The inverse zoom cancels it,
+    // so that the offsets inside the pane are pixels of the viewport.
+    const rootZoom = Number(this._injectedScript.window.getComputedStyle(this._injectedScript.document.documentElement).zoom) || 1;
+    const paneZoom = rootZoom === 1 ? '' : String(1 / rootZoom);
+    if (this._glassPaneElement.style.zoom !== paneZoom)
+      this._glassPaneElement.style.zoom = paneZoom;
     this._bringToFront();
   }
 
@@ -239,7 +246,7 @@ export class Highlight {
     const dy = from.top - y;
     if (!wasVisible || !fadeDuration || Math.hypot(dx, dy) < 1)
       return;
-    const duration = Math.max(80, Math.min(fadeDuration * 0.6, 400));
+    const duration = actionCursorMoveDuration(fadeDuration);
     // Start slow, speed up in the middle and land gently.
     this._actionCursorAnimation = element.animate(cursorPathKeyframes(dx, dy, x + y + dx + dy), { duration, easing: 'cubic-bezier(0.5, 0, 0.3, 1)' });
   }

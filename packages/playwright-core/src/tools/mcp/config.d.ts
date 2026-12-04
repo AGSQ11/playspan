@@ -206,12 +206,23 @@ export type Config = {
    * Whether to show a mouse cursor in the page for a person who watches the browser. The cursor moves to
    * the point of each pointer action before the action starts. Screenshots of `browser_take_screenshot`
    * do not have the cursor.
+   *
+   * Each pointer action takes about 420 ms longer at the default `cursorDuration`. Keyboard tools and
+   * tools that do not use the pointer do not wait.
+   *
+   * On a new page, the cursor shows at the first pointer action there, without a move from a start point.
+   *
+   * The page can detect the overlay: it is an `x-pw-glass` element that is the last child of the `html`
+   * element, it is an open popover, and it causes child list mutations of the root element. The page
+   * can also restyle or hide the cursor with `x-pw-glass::part(action-cursor)`. The option does not
+   * hide the automation.
    */
   showCursor?: boolean;
 
   /**
    * Time in milliseconds that the cursor of `showCursor` takes to move to the next action point,
    * between 80 and 400. Defaults to 250. Each pointer action starts after 1.67 times this time.
+   * A value that is not a number is an error.
    */
   cursorDuration?: number;
 

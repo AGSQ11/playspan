@@ -316,6 +316,44 @@ test('--show-cursor shows the cursor in a popup', async ({ startClient, server }
   expectNear(await cursorPoint(client), click);
 });
 
+test('--show-cursor shows the cursor in a popup that only browser_run_code_unsafe works with', async ({ startClient, server }) => {
+  server.setContent('/', `<title>Opener</title><a href="/popup" target="_blank">Open popup</a>`, 'text/html');
+  server.setContent('/popup', buttonPage, 'text/html');
+  const { client } = await startClient({ args: ['--show-cursor'] });
+  await navigate(client, server.PREFIX);
+  const response = await client.callTool({
+    name: 'browser_run_code_unsafe',
+    arguments: {
+      code: `async page => {
+        const [popup] = await Promise.all([page.waitForEvent('popup'), page.click('a')]);
+        await popup.click('button');
+        return await popup.evaluate(() => window.events.filter(event => event.type === 'click'));
+      }`,
+    },
+  });
+
+  // The client did not select the tab of the popup.
+  const [click] = JSON.parse(parseResponse(response).result);
+  expect(click.target).toBe('target');
+  expectNear(click.cursor, click);
+});
+
+for (const zoom of [0.5, 1.5]) {
+  test(`--show-cursor puts the cursor at the click point with zoom ${zoom} on the root element`, async ({ startClient, server }) => {
+    server.setContent('/', `<style>html { zoom: ${zoom}; }</style>${buttonPage}`, 'text/html');
+    const { client } = await startClient({ args: ['--show-cursor'] });
+    await navigate(client, server.PREFIX);
+    await clickTarget(client);
+
+    const [click] = await events(client, 'click');
+    expect(click.target).toBe('target');
+    // The click point and the cursor are in the pixels of the viewport.
+    expectNear(click, { x: buttonCenter.x * zoom, y: buttonCenter.y * zoom });
+    expectNear(click.cursor, click);
+    expectNear(await cursorPoint(client), click);
+  });
+}
+
 test('--show-cursor moves the cursor to the hover point', async ({ startClient, server }) => {
   server.setContent('/', `${buttonPage}<script>document.addEventListener('mousemove', event => window.lastMove = { x: event.clientX, y: event.clientY });</script>`, 'text/html');
   const { client } = await startClient({ args: ['--show-cursor'] });
@@ -488,4 +526,14 @@ test('showCursor option from the environment and the INI config file', async ({}
   const config = await resolveCLIConfigForMCP({ config: configFile }, {});
   expect(config.showCursor).toBe(true);
   expect(config.cursorDuration).toBe(300);
+});
+
+test('cursorDuration that is not a number is an error', async ({}, testInfo) => {
+  const jsonFile = testInfo.outputPath('config.json');
+  await fs.promises.writeFile(jsonFile, JSON.stringify({ showCursor: true, cursorDuration: 'fast' }));
+  await expect(resolveCLIConfigForMCP({ config: jsonFile }, {})).rejects.toThrow('cursorDuration must be a number of milliseconds, the value is "fast".');
+
+  const iniFile = testInfo.outputPath('config.ini');
+  await fs.promises.writeFile(iniFile, 'showCursor = true\ncursorDuration = fast\n');
+  await expect(resolveCLIConfigForMCP({ config: iniFile }, {})).rejects.toThrow(/cursorDuration/);
 });

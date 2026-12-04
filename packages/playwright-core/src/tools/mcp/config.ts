@@ -162,6 +162,7 @@ export async function resolveCLIConfigForMCP(cliOptions: CLIOptions, env?: NodeJ
   validateOutputDir(result.outputDir);
   validateMemoryDir(result.memoryDir);
   validateSaveTrace(result);
+  validateCursorDuration(result);
 
   return { ...result, browser, configFile };
 }
@@ -189,6 +190,14 @@ function validateSaveTrace(config: MergedConfig) {
   // The remote browser writes the trace files into its own directory.
   if (config.browser.remoteEndpoint)
     throw new Error('--save-trace is not supported with a remote browser endpoint.');
+}
+
+function validateCursorDuration(config: MergedConfig) {
+  const duration: unknown = config.cursorDuration;
+  if (duration === undefined)
+    return;
+  if (typeof duration !== 'number' || !Number.isFinite(duration))
+    throw new Error(`cursorDuration must be a number of milliseconds, the value is "${String(duration)}".`);
 }
 
 export async function resolveCLIConfigForCLI(daemonProfilesDir: string, sessionName: string, options: any, env?: NodeJS.ProcessEnv): Promise<FullConfig> {
@@ -239,6 +248,7 @@ export async function resolveCLIConfigForCLI(daemonProfilesDir: string, sessionN
   validateOutputDir(result.outputDir);
   validateMemoryDir(result.memoryDir);
   validateSaveTrace(result);
+  validateCursorDuration(result);
 
   if (!result.extension && !browser.isolated && !browser.userDataDir && !browser.remoteEndpoint && !browser.cdpEndpoint) {
     // No custom value provided, use the daemon data dir.

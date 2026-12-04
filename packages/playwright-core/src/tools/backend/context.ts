@@ -434,6 +434,7 @@ export class Context {
     if (!this._currentTab)
       this._setCurrentTab(tab);
     this._startPageVideo(page).catch(() => {});
+    this.cursor?.attach(page);
   }
 
   private _onPageClosed(tab: Tab) {

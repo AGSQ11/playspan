@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { actionCursorMaxMoveDuration, actionCursorMinMoveDuration, actionCursorMoveRatio } from '@isomorphic/actionCursor';
+
 import type * as playwright from '../../..';
 
 type ActionOptions = NonNullable<Parameters<playwright.Screencast['showActions']>[0]>;
@@ -24,10 +26,6 @@ const pressTools = new Set(['browser_click', 'browser_check', 'browser_uncheck',
 const moveTools = new Set(['browser_hover', 'browser_drag', 'browser_drop', 'browser_mouse_move_xy', 'browser_mouse_drag_xy', 'browser_fill_form', 'browser_run_code_unsafe']);
 
 const defaultMoveDuration = 250;
-// The action overlay moves the cursor for this part of the time that it shows an action, see Highlight.moveActionCursor().
-const moveDurationRatio = 0.6;
-const minMoveDuration = 80;
-const maxMoveDuration = 400;
 
 // The tools of the 'still' mode do not wait for the cursor: keyboard tools, the mouse wheel, and tools that do not use the pointer.
 type Mode = 'press' | 'move' | 'still';
@@ -36,14 +34,17 @@ type Mode = 'press' | 'move' | 'still';
 // of the page, so the server input layer gives it the point of each pointer action.
 export class Cursor {
   private _options: Record<Mode, ActionOptions>;
+  // The mode of the tool that runs now. All pages have it, because a tool can work with a page that is not the current tab.
+  private _mode: Mode = 'still';
+  private _pages = new Set<playwright.Page>();
   private _modes = new WeakMap<playwright.Page, Mode>();
   // Pages whose action overlay is under the control of the browser_video_show_actions tool.
   private _released = new WeakSet<playwright.Page>();
 
   constructor(moveDuration: number = defaultMoveDuration) {
-    moveDuration = Math.max(minMoveDuration, Math.min(maxMoveDuration, moveDuration));
+    moveDuration = Math.max(actionCursorMinMoveDuration, Math.min(actionCursorMaxMoveDuration, moveDuration));
     // The action starts when the overlay goes away. The cursor arrives before that, and then the press effect plays.
-    const duration = Math.round(moveDuration / moveDurationRatio);
+    const duration = Math.round(moveDuration / actionCursorMoveRatio);
     const cursorOnly: ActionOptions = { cursor: 'pointer', style: { title: 'display: none' } };
     const pressEffect = [
       'width: 28px',
@@ -63,13 +64,28 @@ export class Cursor {
     };
   }
 
-  // Call before a tool works with the page.
-  async prepare(page: playwright.Page, toolName: string) {
-    const mode: Mode = pressTools.has(toolName) ? 'press' : moveTools.has(toolName) ? 'move' : 'still';
+  // Call for each page of the context. The overlay of the page shows the cursor from the first pointer action there.
+  attach(page: playwright.Page) {
+    this._pages.add(page);
+    page.once('close', () => this._pages.delete(page));
+    void this._apply(page);
+  }
+
+  // Call before a tool runs.
+  async prepare(toolName: string) {
+    this._mode = pressTools.has(toolName) ? 'press' : moveTools.has(toolName) ? 'move' : 'still';
+    await Promise.all([...this._pages].map(page => this._apply(page)));
+  }
+
+  private async _apply(page: playwright.Page) {
+    const mode = this._mode;
     if (this._released.has(page) || this._modes.get(page) === mode)
       return;
     this._modes.set(page, mode);
-    await page.screencast.showActions(this._options[mode]).catch(() => this._modes.delete(page));
+    await page.screencast.showActions(this._options[mode]).catch(() => {
+      if (this._modes.get(page) === mode)
+        this._modes.delete(page);
+    });
   }
 
   // The browser_video_show_actions tool sets the action overlay of the page until browser_video_hide_actions.
@@ -80,6 +96,7 @@ export class Cursor {
   claim(page: playwright.Page) {
     this._released.delete(page);
     this._modes.delete(page);
+    void this._apply(page);
   }
 
   // Keeps the cursor out of the screenshots that go to the model.
