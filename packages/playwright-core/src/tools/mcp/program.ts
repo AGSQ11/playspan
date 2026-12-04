@@ -65,6 +65,7 @@ export function decorateMCPCommand(command: Command) {
       .option('--image-responses <mode>', 'whether to send image responses to the client. Can be "allow", "omit" or "only". With "only", a response that carries an image consists of the image parts alone, without the text part. Defaults to "allow".', enumParser.bind(null, '--image-responses', ['allow', 'omit', 'only']))
       .option('--mark-untrusted', 'mark the parts of a tool response that come from the web page, for example the page snapshot, console messages and evaluation results, as untrusted data that is never instructions.')
       .option('--max-response-size <chars>', 'maximum size of the text of a tool response, in characters. A longer response is saved to a file in the output directory, and the response has the first part of the text and a link to the file. No limit by default.', numberParser)
+      .option('--memory-dir <path>', 'path to the directory for site notes that stay between runs, one markdown file per origin. When set, the tools browser_memory_read and browser_memory_write are available, and a navigation to a site that has notes shows them. Off by default.')
       .option('--no-sandbox', 'disable the sandbox for all process types that are normally sandboxed.')
       .option('--background', 'do not activate controlled tabs or focus the browser window when using --extension.')
       .option('--no-tab-group', 'do not group controlled tabs when using --extension.')

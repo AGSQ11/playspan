@@ -52,6 +52,7 @@ export type ContextConfig = {
     blockedOrigins?: string[];
   };
   outputDir?: string;
+  memoryDir?: string;
   outputMaxSize?: number;
   maxResponseSize?: number;
   markUntrusted?: boolean;
@@ -615,6 +616,15 @@ export async function outputFile(options: ContextOptions, fileName: string, flag
   return resolvedFile;
 }
 
+// Notes of the site memory live in their own directory. It is an allowed root, the way the output directory is.
+export async function memoryFile(options: ContextOptions, fileName: string): Promise<string> {
+  if (!options.config.memoryDir)
+    throw new Error('Site memory is off. Start the server with --memory-dir to turn it on.');
+  const resolvedFile = path.resolve(options.config.memoryDir, fileName);
+  await checkFile(options, resolvedFile, { origin: 'llm' });
+  return resolvedFile;
+}
+
 async function gitIgnoreDefaultOutputDir(options: ContextOptions) {
   if (options.config.outputDir)
     return;
@@ -635,11 +645,15 @@ async function checkFile(options: ContextOptions, resolvedFilename: string, flag
   const output = outputDir(options);
   const workspace = options.cwd;
   // Follow symlinks, an unresolvable root cannot be traversed anyway.
-  const [realOutput, realWorkspace, realFilename] = await Promise.all([
+  const memory = options.config.memoryDir ? path.resolve(options.config.memoryDir) : undefined;
+  const [realOutput, realWorkspace, realMemory, realFilename] = await Promise.all([
     resolveSymlinks(output).catch(() => output),
     resolveSymlinks(workspace).catch(() => workspace),
+    memory ? resolveSymlinks(memory).catch(() => memory) : undefined,
     resolveSymlinks(resolvedFilename),
   ]);
+  if (realMemory && isPathInside(realMemory, realFilename))
+    return;
   if (!isPathInside(realOutput, realFilename) && !isPathInside(realWorkspace, realFilename))
-    throw new Error(`File access denied: ${resolvedFilename} is outside allowed roots. Allowed roots: ${output}, ${workspace}`);
+    throw new Error(`File access denied: ${resolvedFilename} is outside allowed roots. Allowed roots: ${[output, workspace, ...(memory ? [memory] : [])].join(', ')}`);
 }

@@ -170,6 +170,7 @@ const longhandTypes: Record<string, LonghandType> = {
   'settleMode': 'string',
   'sharedBrowserContext': 'boolean',
   'outputDir': 'string',
+  'memoryDir': 'string',
   'outputMaxSize': 'number',
   'maxResponseSize': 'number',
   'markUntrusted': 'boolean',

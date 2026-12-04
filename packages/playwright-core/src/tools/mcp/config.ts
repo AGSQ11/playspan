@@ -65,6 +65,7 @@ export type CLIOptions = {
   imageResponses?: 'allow' | 'omit' | 'only';
   markUntrusted?: boolean;
   maxResponseSize?: number;
+  memoryDir?: string;
   mobile?: boolean;
   sandbox?: boolean;
   outputDir?: string;
@@ -156,6 +157,7 @@ export async function resolveCLIConfigForMCP(cliOptions: CLIOptions, env?: NodeJ
     browser.launchOptions.headless = os.platform() === 'linux' && !process.env.DISPLAY;
 
   validateOutputDir(result.outputDir);
+  validateMemoryDir(result.memoryDir);
 
   return { ...result, browser, configFile };
 }
@@ -165,6 +167,13 @@ function validateOutputDir(outputDir: string | undefined) {
     return;
   if (isSystemDirectory(outputDir))
     throw new Error(`--output-dir cannot point to a system directory: ${path.resolve(outputDir)}.`);
+}
+
+function validateMemoryDir(memoryDir: string | undefined) {
+  if (!memoryDir)
+    return;
+  if (isSystemDirectory(memoryDir))
+    throw new Error(`--memory-dir cannot point to a system directory: ${path.resolve(memoryDir)}.`);
 }
 
 export async function resolveCLIConfigForCLI(daemonProfilesDir: string, sessionName: string, options: any, env?: NodeJS.ProcessEnv): Promise<FullConfig> {
@@ -213,6 +222,7 @@ export async function resolveCLIConfigForCLI(daemonProfilesDir: string, sessionN
   const browser = await validateBrowserConfig(result.browser);
 
   validateOutputDir(result.outputDir);
+  validateMemoryDir(result.memoryDir);
 
   if (!result.extension && !browser.isolated && !browser.userDataDir && !browser.remoteEndpoint && !browser.cdpEndpoint) {
     // No custom value provided, use the daemon data dir.
@@ -433,6 +443,7 @@ function configFromCLIOptions(cliOptions: CLIOptions): Config & { configFile?: s
     sharedBrowserContext: cliOptions.sharedBrowserContext,
     snapshot: cliOptions.snapshotMode || cliOptions.snapshotBoxes !== undefined ? { mode: cliOptions.snapshotMode, boxes: cliOptions.snapshotBoxes } : undefined,
     outputDir: cliOptions.outputDir,
+    memoryDir: cliOptions.memoryDir,
     outputMaxSize: cliOptions.outputMaxSize,
     maxResponseSize: cliOptions.maxResponseSize,
     markUntrusted: cliOptions.markUntrusted,
@@ -503,6 +514,7 @@ export function configFromEnv(env?: NodeJS.ProcessEnv): Config & { configFile?: 
     options.imageResponses = enumParser<'allow' | 'omit' | 'only'>('--image-responses', ['allow', 'omit', 'only'], e.PLAYWRIGHT_MCP_IMAGE_RESPONSES);
   options.markUntrusted = envToBoolean(e.PLAYWRIGHT_MCP_MARK_UNTRUSTED);
   options.maxResponseSize = numberParser(e.PLAYWRIGHT_MCP_MAX_RESPONSE_SIZE);
+  options.memoryDir = envToString(e.PLAYWRIGHT_MCP_MEMORY_DIR);
   options.mobile = envToBoolean(e.PLAYWRIGHT_MCP_MOBILE);
   options.sandbox = envToBoolean(e.PLAYWRIGHT_MCP_SANDBOX);
   options.outputDir = envToString(e.PLAYWRIGHT_MCP_OUTPUT_DIR);
@@ -574,7 +586,7 @@ function resolveConfigPaths(config: Config, baseDir: string): Config {
         object![key] = path.resolve(baseDir, value) as T[keyof T];
     }
   };
-  resolve(config, 'outputDir');
+  resolve(config, 'outputDir', 'memoryDir');
   resolve(config.browser, 'userDataDir');
   resolve(config.browser?.launchOptions, 'executablePath', 'tracesDir', 'downloadsPath', 'artifactsDir');
   // An inline storage state object is kept as is.

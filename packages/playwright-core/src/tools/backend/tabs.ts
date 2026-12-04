@@ -17,6 +17,7 @@
 import * as z from 'zod';
 import { defineTool } from './tool';
 import { renderTabsMarkdown } from './response';
+import { addSiteMemoryToResponse } from './siteMemory';
 
 const browserTabs = defineTool({
   capability: 'core-tabs',
@@ -64,6 +65,9 @@ const browserTabs = defineTool({
     const tabHeaders = await Promise.all(context.tabs().map(tab => tab.headerSnapshot()));
     const result = renderTabsMarkdown(tabHeaders);
     response.addTextResult(tabHeaders.length ? response.markUntrusted(result.join('\n')) : result.join('\n'));
+    const currentTab = context.currentTab();
+    if (params.action === 'new' && params.url && currentTab)
+      await addSiteMemoryToResponse(context, currentTab.page.url(), response);
   },
 });
 

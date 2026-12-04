@@ -216,6 +216,14 @@ export type Config = {
   outputDir?: string;
 
   /**
+   * The directory for site notes that stay between runs, one markdown file per origin.
+   * When set, the tools browser_memory_read and browser_memory_write are available, and
+   * a navigation to a site that has notes shows them. The feature is off when not set.
+   * Relative paths are resolved against the config file's directory.
+   */
+  memoryDir?: string;
+
+  /**
    * Threshold for evicting old output files, in bytes.
    */
   outputMaxSize?: number;

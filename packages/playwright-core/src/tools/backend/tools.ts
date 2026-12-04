@@ -28,6 +28,7 @@ import files from './files';
 import find from './find';
 import form from './form';
 import keyboard from './keyboard';
+import memory from './memory';
 import mouse from './mouse';
 import navigate from './navigate';
 import network from './network';
@@ -82,8 +83,10 @@ export const browserTools: Tool<any>[] = [
   ...webstorage,
 ];
 
-export function filteredTools(config: Pick<ContextConfig, 'capabilities'>) {
-  return browserTools.filter(tool => tool.capability.startsWith('core') || config.capabilities?.includes(tool.capability)).filter(tool => !tool.skillOnly).map(tool => ({
+export function filteredTools(config: Pick<ContextConfig, 'capabilities' | 'memoryDir'>) {
+  // The site memory tools exist only when there is a memory directory.
+  const tools = config.memoryDir ? [...browserTools, ...memory] : browserTools;
+  return tools.filter(tool => tool.capability.startsWith('core') || config.capabilities?.includes(tool.capability)).filter(tool => !tool.skillOnly).map(tool => ({
     ...tool,
     schema: {
       ...tool.schema,
