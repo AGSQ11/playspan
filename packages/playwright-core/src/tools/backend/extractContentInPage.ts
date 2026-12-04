@@ -178,7 +178,7 @@ export function extractContentInPage(arg: { root: Node | null, bodyOnly: boolean
         }
         column += colSpan;
       }
-      const isHeader = hasHead ? row.parentElement === table.tHead : allHeaderCells && !sawDataRow;
+      const isHeader: boolean = hasHead ? row.parentElement === table.tHead : allHeaderCells && !sawDataRow;
       headerRows[rowIndex] = isHeader;
       sawDataRow = sawDataRow || !isHeader;
     }
