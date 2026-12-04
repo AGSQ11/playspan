@@ -21,6 +21,7 @@ export { parseResponse } from './backend/response';
 export { SnapshotTracker } from './backend/snapshotDiff';
 export { Tab } from './backend/tab';
 export { browserTools, filteredTools } from './backend/tools';
+export { generateTotp, totpFillDelay } from './backend/totp';
 export { start } from './utils/mcp/server';
 export { createConnection } from './mcp/index';
 export { resolveCLIConfigForCLI, resolveCLIConfigForMCP } from './mcp/config';

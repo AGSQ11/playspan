@@ -148,6 +148,7 @@ export class Context {
 
   private _webmcpToolsSignature = '';
   private _redactUrlParamsRegex: RegExp | undefined;
+  private _derivedSecrets: { name: string, value: string, expires: number }[] = [];
 
   private _recoveredRefNotes: string[] = [];
   private _pendingUnhandledRejections: unknown[] = [];
@@ -551,11 +552,21 @@ export class Context {
     };
   }
 
+  // Hides a value that is computed from a secret, for example a one-time password, until it expires.
+  addDerivedSecret(secretName: string, value: string, expires: number) {
+    this._derivedSecrets = this._derivedSecrets.filter(secret => secret.expires > Date.now() && secret.value !== value);
+    this._derivedSecrets.push({ name: secretName, value, expires });
+  }
+
   redactSecrets(text: string): string {
     for (const [secretName, secretValue] of Object.entries(this.config.secrets ?? {})) {
       if (!secretValue)
         continue;
       text = text.replaceAll(secretValue, `<secret>${secretName}</secret>`);
+    }
+    for (const secret of this._derivedSecrets) {
+      if (secret.expires > Date.now())
+        text = text.replaceAll(secret.value, `<secret>${secret.name}</secret>`);
     }
     if (this._redactUrlParamsRegex)
       text = text.replace(this._redactUrlParamsRegex, '$1<redacted>');

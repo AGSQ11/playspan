@@ -20,6 +20,7 @@ import common from './common';
 import config from './config';
 import console from './console';
 import cookies from './cookies';
+import credentials from './credentials';
 import devtools from './devtools';
 import dialogs from './dialogs';
 import emulation from './emulation';
@@ -41,6 +42,7 @@ import snapshot from './snapshot';
 import screenshot from './screenshot';
 import storage from './storage';
 import tabs from './tabs';
+import totp from './totp';
 import tracing from './tracing';
 import verify from './verify';
 import video from './video';
@@ -57,6 +59,7 @@ export const browserTools: Tool<any>[] = [
   ...config,
   ...console,
   ...cookies,
+  ...credentials,
   ...devtools,
   ...dialogs,
   ...emulation,
@@ -77,6 +80,7 @@ export const browserTools: Tool<any>[] = [
   ...snapshot,
   ...storage,
   ...tabs,
+  ...totp,
   ...tracing,
   ...verify,
   ...video,

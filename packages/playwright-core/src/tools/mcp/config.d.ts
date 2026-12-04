@@ -28,7 +28,8 @@ export type ToolCapability =
   'storage' |
   'testing' |
   'vision' |
-  'devtools';
+  'devtools' |
+  'auth';
 
 export type Config = {
   /**
@@ -173,6 +174,7 @@ export type Config = {
    *   - 'pdf': PDF generation and manipulation.
    *   - 'vision': Coordinate-based interactions.
    *   - 'devtools': Developer tools features.
+   *   - 'auth': Login tools: one-time passwords (TOTP) and passkeys of a virtual WebAuthn authenticator.
    */
   capabilities?: ToolCapability[];
 
