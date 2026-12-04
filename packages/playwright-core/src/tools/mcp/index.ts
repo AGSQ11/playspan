@@ -32,8 +32,10 @@ export async function createConnection(userConfig: Config = {}, contextGetter?: 
   const tools = filteredTools(config);
   validateRequireApproval(config.requireApproval, browserTools.filter(tool => !tool.skillOnly).map(tool => tool.schema.name));
   const approvalWarning = requireApprovalWarning(config.requireApproval, tools.map(tool => tool.schema));
-  if (approvalWarning)
+  if (approvalWarning) {
+    // eslint-disable-next-line no-console
     console.error(approvalWarning);
+  }
   const backendFactory: ServerBackendFactory = {
     name: 'api',
     nameInConfig: 'api',

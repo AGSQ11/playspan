@@ -201,7 +201,7 @@ test('browser_ask_human shows the characters that change the layout as visible e
     arguments: { question: 'Pay \u202E001$?\u2028New line\u0007', choices: ['Yes\u202EoN', 'No'] },
   });
   expect(requests[0].message).toBe(`${questionHeader}\n\nPay <U+202E>001$?<U+2028>New line<U+0007>`);
-  expect((requests[0].requestedSchema as any).properties.answer.enum).toEqual(['Yes<U+202E>oN', 'No']);
+  expect((requests[0] as any).requestedSchema.properties.answer.enum).toEqual(['Yes<U+202E>oN', 'No']);
 });
 
 test('browser_ask_human cuts a very long question', async ({ startClient }) => {
@@ -218,5 +218,5 @@ test('browser_ask_human cuts a very long question', async ({ startClient }) => {
     arguments: { question: 'q'.repeat(10_000), choices: ['c'.repeat(1000)] },
   });
   expect(requests[0].message).toBe(`${questionHeader}\n\n${'q'.repeat(2000)}... (8000 more characters)`);
-  expect((requests[0].requestedSchema as any).properties.answer.enum).toEqual([`${'c'.repeat(200)}... (800 more characters)`]);
+  expect((requests[0] as any).requestedSchema.properties.answer.enum).toEqual([`${'c'.repeat(200)}... (800 more characters)`]);
 });

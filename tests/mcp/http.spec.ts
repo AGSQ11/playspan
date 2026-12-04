@@ -677,7 +677,7 @@ test('client should receive elicitation request during a tool call', async ({ se
   })).toHaveResponse({
     result: 'The user answered: Yes',
   });
-  expect(messages).toEqual(['Continue?']);
+  expect(messages).toEqual([expect.stringMatching(/\n\nContinue\?$/)]);
 });
 
 test('should close session when heartbeat ping is not answered', async ({ serverEndpoint, server }) => {

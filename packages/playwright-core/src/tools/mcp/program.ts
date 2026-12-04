@@ -117,8 +117,10 @@ export function decorateMCPCommand(command: Command) {
         const tools = filteredTools(config);
         validateRequireApproval(config.requireApproval, browserTools.filter(tool => !tool.skillOnly).map(tool => tool.schema.name));
         const approvalWarning = requireApprovalWarning(config.requireApproval, tools.map(tool => tool.schema));
-        if (approvalWarning)
+        if (approvalWarning) {
+          // eslint-disable-next-line no-console
           console.error(approvalWarning);
+        }
         const useSharedBrowser = config.sharedBrowserContext || config.browser.isolated;
         let sharedBrowserPromise: Promise<BrowserWithInfo> | undefined;
         let clientCount = 0;
