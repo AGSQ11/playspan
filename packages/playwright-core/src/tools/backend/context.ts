@@ -80,7 +80,7 @@ export type ContextConfig = {
     launchOptions?: { headless?: boolean };
     contextOptions?: playwrightTypes.BrowserContextOptions;
     cdpEndpoint?: string;
-    remoteEndpoint?: string;
+    remoteEndpoint?: string | { endpoint: string };
     initScript?: string[];
     initPage?: string[];
   };
