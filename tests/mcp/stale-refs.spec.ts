@@ -39,6 +39,12 @@ const formPage = (content: string) => `
   </script>
 `;
 
+// Returns the snapshot of a response, from the response text or from the file that the response links to.
+function snapshotOf(response: any): string {
+  const parsed = parseResponse(response, test.info().outputPath());
+  return parsed.snapshot ?? parsed.inlineSnapshot ?? '';
+}
+
 const render = (content: string) => ({
   name: 'browser_evaluate',
   arguments: { function: `() => render(${JSON.stringify(content)})` },
@@ -65,7 +71,7 @@ test('should recover a stale ref when the element was replaced by an identical e
     snapshot: expect.stringContaining(`Clicked the button of render 2`),
   });
   expect(parseResponse(response).text).toContain(`### Recovered refs
-- Ref e3 was not in the current page snapshot. The element was matched again by role and name (button "Submit") and is now ref e4.
+- Ref e3 was not in the current page snapshot. The action used ref e4 instead: the only element in the same frame with the same role and name (button "Submit"). Check in the snapshot that e4 is the element you meant before you continue.
 `);
 });
 
@@ -110,6 +116,152 @@ test('should not recover a stale ref when the element was removed', async ({ sta
     arguments: { element: 'Submit button', target: 'e3' },
   })).toHaveTextResponse(`### Error
 Error: Ref e3 not found in the current page snapshot. Try capturing new snapshot.`);
+});
+
+test('should not recover a stale ref when the shown snapshot had two elements with the same role and name', async ({ startClient, server }) => {
+  const { client } = await startClient({ args: ['--recover-stale-refs'] });
+  server.setContent('/', formPage(`<ul><li>Alice <button>Delete</button></li><li>Bob <button>Delete</button></li></ul>`), 'text/html');
+
+  const navigateResponse = await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+  // The second button belongs to Bob.
+  const bobsButton = snapshotOf(navigateResponse).match(/Bob[^]*button "Delete" \[ref=(e\d+)\]/)![1];
+  await client.callTool(render(`<ul><li>Alice <button>Delete</button></li></ul>`));
+
+  expect(await client.callTool({
+    name: 'browser_click',
+    arguments: { element: 'Delete button of Bob', target: bobsButton },
+  })).toHaveTextResponse(`### Error
+Error: Ref ${bobsButton} not found in the current page snapshot. Try capturing new snapshot.`);
+
+  const response = await client.callTool({ name: 'browser_snapshot', arguments: {} });
+  expect(snapshotOf(response)).toContain(`button "Delete"`);
+  expect(snapshotOf(response)).not.toContain(`Clicked the button`);
+});
+
+test('should not recover a stale ref to an element inside a new dialog', async ({ startClient, server }) => {
+  const { client } = await startClient({ args: ['--recover-stale-refs'] });
+  server.setContent('/', formPage(`<button>Delete account</button>`), 'text/html');
+
+  expect(await client.callTool({
+    name: 'browser_navigate',
+    arguments: { url: server.PREFIX },
+  })).toHaveResponse({
+    snapshot: expect.stringContaining(`- button "Delete account" [ref=e3]`),
+  });
+  // The page replaces its content with a confirmation step that has a button with the same name.
+  await client.callTool(render(`<div role="dialog"><p>This cannot be undone.</p><button>Delete account</button></div>`));
+
+  expect(await client.callTool({
+    name: 'browser_click',
+    arguments: { element: 'Delete account button', target: 'e3' },
+  })).toHaveTextResponse(`### Error
+Error: Ref e3 not found in the current page snapshot. Try capturing new snapshot.`);
+
+  const response = await client.callTool({ name: 'browser_snapshot', arguments: {} });
+  expect(snapshotOf(response)).toContain(`- dialog`);
+  expect(snapshotOf(response)).not.toContain(`Clicked the button`);
+});
+
+test('should not recover a stale ref when a named ancestor is different', async ({ startClient, server }) => {
+  const { client } = await startClient({ args: ['--recover-stale-refs'] });
+  server.setContent('/', formPage(`<section aria-label="Bob"><button>Delete</button></section>`), 'text/html');
+
+  const navigateResponse = await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+  expect(snapshotOf(navigateResponse)).toContain(`- region "Bob"`);
+  const bobsButton = snapshotOf(navigateResponse).match(/button "Delete" \[ref=(e\d+)\]/)![1];
+  // The only section now belongs to another person.
+  await client.callTool(render(`<section aria-label="Alice"><button>Delete</button></section>`));
+
+  expect(await client.callTool({
+    name: 'browser_click',
+    arguments: { element: 'Delete button of Bob', target: bobsButton },
+  })).toHaveTextResponse(`### Error
+Error: Ref ${bobsButton} not found in the current page snapshot. Try capturing new snapshot.`);
+
+  const response = await client.callTool({ name: 'browser_snapshot', arguments: {} });
+  expect(snapshotOf(response)).toContain(`- region "Alice"`);
+  expect(snapshotOf(response)).not.toContain(`Clicked the button`);
+});
+
+test('should not recover a stale ref when the text of its table row is different', async ({ startClient, server }) => {
+  const { client } = await startClient({ args: ['--recover-stale-refs'] });
+  server.setContent('/', formPage(`<table><tr><td>Bob</td><td><button>Delete</button></td></tr></table>`), 'text/html');
+
+  const navigateResponse = await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+  const bobsButton = snapshotOf(navigateResponse).match(/cell "Bob"[^]*button "Delete" \[ref=(e\d+)\]/)![1];
+  // The only row now belongs to another person.
+  await client.callTool(render(`<table><tr><td>Alice</td><td><button>Delete</button></td></tr></table>`));
+
+  expect(await client.callTool({
+    name: 'browser_click',
+    arguments: { element: 'Delete button of Bob', target: bobsButton },
+  })).toHaveTextResponse(`### Error
+Error: Ref ${bobsButton} not found in the current page snapshot. Try capturing new snapshot.`);
+
+  const response = await client.callTool({ name: 'browser_snapshot', arguments: {} });
+  expect(snapshotOf(response)).toContain(`- cell "Alice"`);
+  expect(snapshotOf(response)).not.toContain(`Clicked the button`);
+});
+
+test('should recover a stale ref when its table row was replaced by an identical row', async ({ startClient, server }) => {
+  const { client } = await startClient({ args: ['--recover-stale-refs'] });
+  const content = `<table><tr><td>Bob</td><td><button>Delete</button></td></tr></table>`;
+  server.setContent('/', formPage(content), 'text/html');
+
+  const navigateResponse = await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+  const bobsButton = snapshotOf(navigateResponse).match(/cell "Bob"[^]*button "Delete" \[ref=(e\d+)\]/)![1];
+  await client.callTool(render(content));
+
+  expect(await client.callTool({
+    name: 'browser_click',
+    arguments: { element: 'Delete button of Bob', target: bobsButton },
+  })).toHaveResponse({
+    code: `await page.getByRole('button', { name: 'Delete' }).click();`,
+    snapshot: expect.stringContaining(`Clicked the button of render 2`),
+  });
+});
+
+test('should not recover a stale ref after a snapshot of a part of the page', async ({ startClient, server }) => {
+  const { client } = await startClient({ args: ['--recover-stale-refs'] });
+  server.setContent('/', formPage(`<section aria-label="Bob"><button>Delete</button></section>`) + `<button>Delete</button>`, 'text/html');
+
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+  // This snapshot shows one "Delete" button, and the page has two.
+  const partResponse = await client.callTool({ name: 'browser_snapshot', arguments: { target: '#form' } });
+  const bobsButton = snapshotOf(partResponse).match(/button "Delete" \[ref=(e\d+)\]/)![1];
+  expect(snapshotOf(partResponse).match(/button "Delete"/g)).toHaveLength(1);
+  await client.callTool({
+    name: 'browser_evaluate',
+    arguments: { function: `() => document.getElementById('form').remove()` },
+  });
+
+  expect(await client.callTool({
+    name: 'browser_click',
+    arguments: { element: 'Delete button of Bob', target: bobsButton },
+  })).toHaveTextResponse(`### Error
+Error: Ref ${bobsButton} not found in the current page snapshot. Try capturing new snapshot.`);
+});
+
+test('should recover a stale ref after the page navigated two times', async ({ startClient, server }) => {
+  const { client } = await startClient({ args: ['--recover-stale-refs'] });
+  server.setContent('/', formPage(`<button>Submit</button>`), 'text/html');
+  server.setContent('/first', `<title>First</title><button>Next</button>`, 'text/html');
+
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX + '/first' } });
+  const navigateResponse = await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+  // The main frame has a frame prefix in its refs after it navigated away from a document.
+  const staleRef = snapshotOf(navigateResponse).match(/button "Submit" \[ref=(f\d+e\d+)\]/)![1];
+  await client.callTool(render(`<button>Submit</button>`));
+
+  const response = await client.callTool({
+    name: 'browser_click',
+    arguments: { element: 'Submit button', target: staleRef },
+  });
+  expect(response).toHaveResponse({
+    code: `await page.getByRole('button', { name: 'Submit' }).click();`,
+    snapshot: expect.stringContaining(`Clicked the button of render 2`),
+  });
+  expect(parseResponse(response).text).toMatch(new RegExp(`- Ref ${staleRef} was not in the current page snapshot\\. The action used ref f\\d+e\\d+ instead`));
 });
 
 test('should not recover a stale ref without the flag', async ({ client, server }) => {
@@ -188,7 +340,7 @@ test('should recover a stale ref only inside its frame', async ({ startClient, s
     code: `await page.locator('iframe').contentFrame().getByRole('button', { name: 'Submit' }).click();`,
     snapshot: expect.stringContaining(`Clicked the button of render 2`),
   });
-  expect(parseResponse(response).text).toContain(`- Ref f1e3 was not in the current page snapshot. The element was matched again by role and name (button "Submit") and is now ref f1e4.`);
+  expect(parseResponse(response).text).toContain(`- Ref f1e3 was not in the current page snapshot. The action used ref f1e4 instead: the only element in the same frame with the same role and name (button "Submit").`);
 });
 
 test('should not recover a stale ref on a page with another URL', async ({ startClient, server }) => {
@@ -220,7 +372,7 @@ test('should report a recovered ref when the action fails', async ({ startClient
     name: 'browser_click',
     arguments: { element: 'Submit button', target: 'e3' },
   })).toHaveResponse({
-    error: expect.stringMatching(/Timeout 500ms exceeded[^]*- Ref e3 was not in the current page snapshot\. The element was matched again by role and name \(button "Submit"\) and is now ref e4\./),
+    error: expect.stringMatching(/Timeout 500ms exceeded[^]*- Ref e3 was not in the current page snapshot\. The action used ref e4 instead/),
     isError: true,
   });
 });

@@ -305,8 +305,10 @@ export type Config = {
 
   /**
    * Recover an element reference that is not in the current page snapshot any more, for example because the page rendered the element again.
-   * The element is found again when exactly one element in the same frame has the role and the accessible name that the reference had
-   * in the last snapshot of a response, and the page URL is the same. The response says which reference replaced the old one.
+   * The element is found again by the role and the accessible name that the reference had in the last full page snapshot of a response.
+   * This is done only when that role and name identified exactly one element in the frame in that snapshot, identify exactly one
+   * element in the same frame now, the two elements have the same named ancestors, the same dialogs around them and the same text
+   * in their list item or table row, and the page URL is the same. The response says which reference replaced the old one, and asks to check that this is the intended element.
    * Elements without an accessible name, and elements with a role that cannot have a name, such as "generic", are never recovered.
    */
   recoverStaleRefs?: boolean;

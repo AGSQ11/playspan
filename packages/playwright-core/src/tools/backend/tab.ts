@@ -124,7 +124,7 @@ export class Tab extends EventEmitter<TabEventsInterface> {
   private _webmcpTools: WebMCPListing | undefined;
   readonly snapshotTracker = new SnapshotTracker();
   // The last snapshot in a response, kept only to recover stale refs.
-  private _shownSnapshot: { json: AriaSnapshotJSON, url: string } | undefined;
+  private _shownSnapshot: { json: AriaSnapshotJSON, url: string, complete: boolean } | undefined;
   private _consoleLog: LogFile;
   private _eventHandlerErrors: ConsoleMessage[] = [];
   private _disposables: Disposable[];
@@ -511,7 +511,7 @@ export class Tab extends EventEmitter<TabEventsInterface> {
           const ariaSnapshotJSON = root
             ? await root.ariaSnapshotJSON({ mode: 'ai', depth, boxes })
             : await this.page.ariaSnapshotJSON({ mode: 'ai', depth, boxes });
-          this._rememberShownSnapshot(ariaSnapshotJSON);
+          this._rememberShownSnapshot(ariaSnapshotJSON, !root && depth === undefined);
           tabSnapshot = {
             ariaSnapshot: '',
             ariaSnapshotJSON,
@@ -523,7 +523,7 @@ export class Tab extends EventEmitter<TabEventsInterface> {
           const ariaSnapshotJSON = root
             ? await root.ariaSnapshotJSON({ mode: 'ai', depth, boxes })
             : await this.page.ariaSnapshotJSON({ mode: 'ai', depth, boxes });
-          this._rememberShownSnapshot(ariaSnapshotJSON);
+          this._rememberShownSnapshot(ariaSnapshotJSON, !root && depth === undefined);
           tabSnapshot = {
             ariaSnapshot: renderAriaSnapshotAsYaml(ariaSnapshotJSON),
             modalStates: [],
@@ -615,7 +615,9 @@ export class Tab extends EventEmitter<TabEventsInterface> {
 
   async targetLocators(params: { element?: string, target: string }[]): Promise<{ locator: playwright.Locator, resolved: string, selector: string }[]> {
     await this._initializedPromise;
-    // All stale refs of one call are matched against the same fresh snapshot.
+    // The stale refs of one call of this method are matched against the same fresh snapshot.
+    // A tool that resolves its targets one at a time, such as browser_fill_form, takes one fresh
+    // snapshot for each stale ref, because its actions can change the page between the targets.
     let freshSnapshot: Promise<AriaSnapshotJSON> | undefined;
     const takeFreshSnapshot = () => freshSnapshot ??= this.page.ariaSnapshotJSON({ mode: 'ai' });
     return Promise.all(params.map(async param => {
@@ -643,22 +645,23 @@ export class Tab extends EventEmitter<TabEventsInterface> {
     }));
   }
 
-  private _rememberShownSnapshot(json: AriaSnapshotJSON) {
+  private _rememberShownSnapshot(json: AriaSnapshotJSON, complete: boolean) {
     if (this.context.config.recoverStaleRefs)
-      this._shownSnapshot = { json, url: this.page.url() };
+      this._shownSnapshot = { json, url: this.page.url(), complete };
   }
 
-  // Finds the element that replaced the element of a stale ref. There must be exactly one
-  // element with the same role and accessible name in the same frame of the same page.
+  // Finds the element that replaced the element of a stale ref. The role and accessible name must
+  // identify exactly one element in the frame, both in the snapshot that was shown and in a fresh one.
+  // A snapshot of a part of the page cannot show that, so there is no recovery after such a snapshot.
   private async _recoverStaleRef(param: { element?: string, target: string }, takeFreshSnapshot: () => Promise<AriaSnapshotJSON>): Promise<{ locator: playwright.Locator, resolved: string, selector: string } | undefined> {
     const shown = this._shownSnapshot;
-    if (!this.context.config.recoverStaleRefs || !shown || shown.url !== this.page.url())
+    if (!this.context.config.recoverStaleRefs || !shown || !shown.complete || shown.url !== this.page.url())
       return;
     const stale = describeRef(shown.json, param.target);
     if (!stale || !canRecoverRef(stale))
       return;
     try {
-      const ref = findReplacementRef(await takeFreshSnapshot(), stale);
+      const ref = findReplacementRef(shown.json, await takeFreshSnapshot(), stale);
       if (!ref)
         return;
       let locator = this.page.getByRef(ref);
