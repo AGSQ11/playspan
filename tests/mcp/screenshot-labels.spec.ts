@@ -192,6 +192,103 @@ test('browser_take_screenshot (labels) caps the number of labels', async ({ clie
   expect(result).toContain('Only the first 100 of 130 interactive elements have a label.');
 });
 
+test('browser_take_screenshot (labels) gives no label to an element below a modal', async ({ client, server }) => {
+  server.setContent('/', `
+    <body style="margin: 0">
+      <button>Below the modal</button>
+      <a href="/cart">Cart</a>
+      <div style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5)">
+        <button style="position: absolute; left: 300px; top: 200px">Close</button>
+      </div>
+    </body>
+  `, 'text/html');
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+
+  const { result } = await takeScreenshot(client, { labels: true });
+  expect(labelLines(result)).toEqual([expect.stringMatching(/^- e\d+ — button "Close"$/)]);
+});
+
+test('browser_take_screenshot (labels) gives no label to an element in a covered iframe', async ({ client, server }) => {
+  server.setContent('/frame.html', `<button>In frame</button>`, 'text/html');
+  server.setContent('/', `
+    <body style="margin: 0">
+      <iframe src="/frame.html" style="position: absolute; left: 100px; top: 100px; width: 300px; height: 200px"></iframe>
+      <div style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5)"></div>
+    </body>
+  `, 'text/html');
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+
+  const { result } = await takeScreenshot(client, { labels: true });
+  expect(labelLines(result)).toEqual([]);
+  expect(result).toContain('No interactive elements are visible in the viewport, no labels were drawn.');
+});
+
+test('browser_take_screenshot (labels) keeps the label of a control below its label element', async ({ client, server }) => {
+  server.setContent('/', `
+    <body style="margin: 0">
+      <label>
+        <input type="checkbox" style="position: absolute; left: 0; top: 0; width: 20px; height: 20px; margin: 0; opacity: 0">
+        <span style="position: relative; display: inline-block; width: 100px; height: 20px">Gift</span>
+      </label>
+    </body>
+  `, 'text/html');
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+
+  const { result } = await takeScreenshot(client, { labels: true });
+  expect(labelLines(result)).toEqual([expect.stringMatching(/^- e\d+ — checkbox "Gift"$/)]);
+});
+
+test('browser_take_screenshot (labels) keeps the label of a link that goes over two lines', async ({ client, server }) => {
+  // The first part of the link is at the end of line one, the second part is at the start of line two.
+  // The center of the box around the two parts is not in the link.
+  server.setContent('/', `
+    <body style="margin: 0">
+      <p style="margin: 0; width: 200px; line-height: 20px; font-size: 10px">
+        <span style="display: inline-block; width: 150px; height: 20px"></span><a href="/next"><span style="display: inline-block; width: 40px; height: 20px">A</span> <span style="display: inline-block; width: 40px; height: 20px">B</span></a>
+      </p>
+    </body>
+  `, 'text/html');
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+
+  const { result } = await takeScreenshot(client, { labels: true });
+  expect(labelLines(result)).toEqual([expect.stringMatching(/^- e\d+ — link "A B"$/)]);
+});
+
+test('browser_take_screenshot (labels) fails when the page removes the overlay', async ({ client, server }) => {
+  server.setContent('/', `
+    <button>Buy</button>
+    <script>
+      new MutationObserver(() => {
+        for (const host of document.querySelectorAll('x-pw-glass'))
+          host.remove();
+      }).observe(document.documentElement, { childList: true });
+    </script>
+  `, 'text/html');
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+
+  expect(await client.callTool({
+    name: 'browser_take_screenshot',
+    arguments: { labels: true },
+  })).toHaveResponse({
+    error: expect.stringContaining('The labels could not be drawn on this page, so no screenshot was taken. Take the screenshot without labels, and use browser_snapshot to get the refs.'),
+    isError: true,
+  });
+});
+
+test('browser_take_screenshot (labels) does not add the overlay when there is nothing to label', async ({ client, server }) => {
+  server.setContent('/', `<p>Plain text</p>`, 'text/html');
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+
+  const { result } = await takeScreenshot(client, { labels: true });
+  expect(result).toContain('No interactive elements are visible in the viewport, no labels were drawn.');
+  expect(await client.callTool({
+    name: 'browser_evaluate',
+    arguments: { function: `() => document.querySelectorAll('x-pw-glass').length` },
+  })).toHaveResponse({
+    result: '0',
+  });
+});
+
 test('browser_take_screenshot (labels with fullPage should error)', async ({ client, server }) => {
   await client.callTool({ name: 'browser_navigate', arguments: { url: server.HELLO_WORLD } });
 
