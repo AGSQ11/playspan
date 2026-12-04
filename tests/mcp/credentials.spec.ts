@@ -16,6 +16,7 @@
 
 import crypto from 'crypto';
 import fs from 'fs';
+import path from 'path';
 
 import { test, expect } from './fixtures';
 
@@ -125,6 +126,11 @@ function listedCredentials(response: Awaited<ReturnType<Client['callTool']>>): L
   return [...matches].map(match => ({ id: match[1], rpId: match[2], userHandle: match[3], signCount: +match[4], publicKey: match[5] }));
 }
 
+// The path of the file that browser_credentials_get saved, as the response prints it.
+function savedFile(response: Awaited<ReturnType<Client['callTool']>>): string {
+  return responseText(response).match(/^- \[Credentials\]\((.+)\)$/m)![1];
+}
+
 async function clickButton(client: Client, name: string) {
   await client.callTool({ name: 'browser_click', arguments: { element: name, target: `role=button[name="${name}"]` } });
 }
@@ -226,17 +232,18 @@ test('browser_credentials_get filters by rpId and id', async ({ client }) => {
   });
 });
 
-test('browser_credentials_get writes the private keys to a file only', async ({ startClient }, testInfo) => {
+test('browser_credentials_get writes the private keys to a file in the output dir only', async ({ startClient }, testInfo) => {
   const outputDir = testInfo.outputPath('output');
   const { client } = await startClient({ args: ['--output-dir', outputDir] });
   const created = await client.callTool({ name: 'browser_credentials_create', arguments: { rpId: 'example.com' } });
   const listed = await client.callTool({ name: 'browser_credentials_get' });
-  const saved = await client.callTool({ name: 'browser_credentials_get', arguments: { filename: 'passkeys.json' } });
+  const saved = await client.callTool({ name: 'browser_credentials_get', arguments: { save: true } });
   expect(saved).toHaveResponse({
-    result: expect.stringContaining('Saved 1 passkey with the private keys. Keep the file secret.'),
+    result: expect.stringMatching(/^Saved 1 passkey with the private keys\. Keep the file secret\.\n- \[Credentials\]\(output[/\\]credentials-[\w-]+\.json\)$/),
   });
 
-  const file = testInfo.outputPath('passkeys.json');
+  const file = testInfo.outputPath(savedFile(saved));
+  expect(path.dirname(file)).toBe(outputDir);
   const [credential] = JSON.parse(await fs.promises.readFile(file, 'utf-8'));
   expect(credential).toEqual({
     ...listedCredentials(created)[0],
@@ -254,7 +261,6 @@ test('browser_credentials_get writes the private keys to a file only', async ({ 
 
 test('browser_credentials_create imports the passkeys of a file into a new browser', async ({ startClient, server }, testInfo) => {
   const { registrations, assertions } = servePasskeyPage(server);
-  const file = testInfo.outputPath('passkeys.json');
 
   const { client: setupClient } = await startClient({ clientName: 'setup', args: ['--isolated'] });
   await setupClient.callTool({ name: 'browser_credentials_install' });
@@ -262,7 +268,8 @@ test('browser_credentials_create imports the passkeys of a file into a new brows
   await clickButton(setupClient, 'Register');
   await expect.poll(() => registrations).toHaveLength(1);
   const [registered] = listedCredentials(await setupClient.callTool({ name: 'browser_credentials_get' }));
-  await setupClient.callTool({ name: 'browser_credentials_get', arguments: { filename: file } });
+  // The second browser gets the path of the file as the response of the first browser prints it.
+  const file = savedFile(await setupClient.callTool({ name: 'browser_credentials_get', arguments: { save: true } }));
   await setupClient.close();
 
   const { client } = await startClient({ clientName: 'reuse', args: ['--isolated'] });
@@ -272,7 +279,7 @@ test('browser_credentials_create imports the passkeys of a file into a new brows
     result: expect.stringContaining('Imported 1 passkey:'),
   });
   expect(listedCredentials(imported)).toEqual([registered]);
-  expect(responseText(imported)).not.toContain(JSON.parse(await fs.promises.readFile(file, 'utf-8'))[0].privateKey);
+  expect(responseText(imported)).not.toContain(JSON.parse(await fs.promises.readFile(testInfo.outputPath(file), 'utf-8'))[0].privateKey);
 
   await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
   await clickButton(client, 'Sign in');

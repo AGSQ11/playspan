@@ -28,7 +28,7 @@ type VirtualCredential = Awaited<ReturnType<playwright.Credentials['create']>>;
 
 const installedContexts = new WeakSet<playwright.BrowserContext>();
 
-// The private key is not a part of a response. Only browser_credentials_get writes it, and only into a file.
+// The private key is not a part of a response. Only browser_credentials_get writes it, and only into a file in the output directory.
 function renderCredential(credential: VirtualCredential): string {
   return `- id: ${credential.id}, rpId: ${credential.rpId}, userHandle: ${credential.userHandle}, signCount: ${credential.signCount}, publicKey: ${credential.publicKey}`;
 }
@@ -82,7 +82,7 @@ const credentialsCreate = defineTool({
   schema: {
     name: 'browser_credentials_create',
     title: 'Create or import passkeys',
-    description: 'Add a passkey to the virtual WebAuthn authenticator. Pass rpId to create a new passkey with a new key pair. Pass filename to import the passkeys that browser_credentials_get saved.',
+    description: 'Add a passkey to the virtual WebAuthn authenticator. Pass rpId to create a new passkey with a new key pair. Pass filename to import the passkeys of a file that browser_credentials_get saved.',
     inputSchema: z.object({
       rpId: z.string().optional().describe('Relying party id, typically the domain of the site, for example "example.com". With filename, only the passkeys of this relying party are imported.'),
       filename: z.string().optional().describe('JSON file with the passkeys to import, as saved by browser_credentials_get. Relative file names are resolved against the workspace root.'),
@@ -121,11 +121,11 @@ const credentialsGet = defineTool({
   schema: {
     name: 'browser_credentials_get',
     title: 'List or save passkeys',
-    description: 'List the passkeys of the virtual WebAuthn authenticator: the passkeys that browser_credentials_create added and the passkeys that pages registered. The list has no private keys. Pass filename to save the passkeys with their private keys to a file.',
+    description: 'List the passkeys of the virtual WebAuthn authenticator: the passkeys that browser_credentials_create added and the passkeys that pages registered. The list has no private keys. Pass save to write the passkeys with their private keys to a file in the output directory.',
     inputSchema: z.object({
       rpId: z.string().optional().describe('Only return the passkeys of this relying party id'),
       id: z.string().optional().describe('Only return the passkey with this base64url-encoded credential id'),
-      filename: z.string().optional().describe('Save the passkeys with their private keys to this JSON file and do not list them. Use the file with browser_credentials_create to import them later. Relative file names are resolved against the workspace root.'),
+      save: z.boolean().optional().describe('Save the passkeys with their private keys to a JSON file in the output directory and do not list them. Use the file with browser_credentials_create to import them later.'),
     }),
     type: 'readOnly',
   },
@@ -135,8 +135,9 @@ const credentialsGet = defineTool({
     const credentials = await browserContext.credentials.get({ rpId: params.rpId, id: params.id });
     const filter = JSON.stringify({ rpId: params.rpId, id: params.id });
     response.addCode(`await page.context().credentials.get(${filter === '{}' ? '' : filter});`);
-    if (params.filename) {
-      const resolvedFile = await response.resolveClientOutputFile({ prefix: 'credentials', ext: 'json', suggestedFilename: params.filename }, 'Credentials');
+    if (params.save) {
+      // Without a suggested name, the file is always in the output directory.
+      const resolvedFile = await response.resolveClientOutputFile({ prefix: 'credentials', ext: 'json' }, 'Credentials');
       response.addTextResult(`Saved ${countPasskeys(credentials.length)} with the private keys. Keep the file secret.`);
       // A buffer is written as is. The redaction of secrets must not change the keys.
       await response.addFileResult(resolvedFile, Buffer.from(JSON.stringify(credentials, null, 2), 'utf-8'));
