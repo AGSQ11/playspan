@@ -111,6 +111,8 @@ playwright-cli screenshot
 playwright-cli screenshot e5
 playwright-cli screenshot --filename=page.png
 playwright-cli screenshot --hires
+# draw the ref of each interactive element on the screenshot, to match refs with what is visible
+playwright-cli screenshot --labels
 playwright-cli pdf --filename=page.pdf
 ```
 
