@@ -93,6 +93,7 @@ const highlight = defineTabTool({
     const { locator } = await tab.targetLocator(params);
     await locator.highlight({ style: params.style });
     response.addTextResult(`Highlighted ${locator}`);
+    response.addUntrustedNote('code');
   },
 });
 
@@ -113,6 +114,7 @@ const hideHighlight = defineTabTool({
       const { locator } = await tab.targetLocator({ target: params.target, element: params.element });
       await locator.hideHighlight();
       response.addTextResult(`Hid highlight for ${locator}`);
+      response.addUntrustedNote('code');
     } else {
       await tab.page.hideHighlight();
       response.addTextResult(`Hid page highlight`);
@@ -178,13 +180,13 @@ const annotate = defineTabTool({
       const idx = i + 1;
       const session = frame.sessionTitle || 'session';
       const tab = frame.title || 'tab';
-      response.addTextResult(`${multi ? `## Screenshot ${idx}\n` : ''}${session} / ${tab} @ ${frame.url} (${frame.viewportWidth}x${frame.viewportHeight})`);
+      response.addTextResult(response.markUntrusted(`${multi ? `## Screenshot ${idx}\n` : ''}${session} / ${tab} @ ${frame.url} (${frame.viewportWidth}x${frame.viewportHeight})`));
       for (const a of frame.annotations)
         response.addTextResult(`  { x: ${a.x}, y: ${a.y}, width: ${a.width}, height: ${a.height} }: ${a.text}`);
       if (frame.data)
         await response.addResult(`Annotation image${multi ? ' ' + idx : ''}`, Buffer.from(frame.data, 'base64'), { prefix: `annotations${multi ? '-' + idx : ''}`, ext: 'png', date });
       if (frame.ariaSnapshot)
-        await response.addResult(`Annotation snapshot${multi ? ' ' + idx : ''}`, Buffer.from(frame.ariaSnapshot, 'utf8'), { prefix: `annotations${multi ? '-' + idx : ''}`, ext: 'yaml', date });
+        await response.addResult(`Annotation snapshot${multi ? ' ' + idx : ''}`, Buffer.from(frame.ariaSnapshot, 'utf8'), { prefix: `annotations${multi ? '-' + idx : ''}`, ext: 'yaml', date }, { untrusted: true });
     }
   },
 });

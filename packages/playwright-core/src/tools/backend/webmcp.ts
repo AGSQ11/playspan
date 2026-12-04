@@ -200,11 +200,11 @@ const webmcpCall = defineTabTool({
     if (!matches.length) {
       const available = listing.tools.map(tool => tool.name);
       response.addError(`No WebMCP tool named "${params.name}"${params.frame ? ` in frame ${params.frame}` : ''}.` +
-        (available.length ? ` Available tools: ${available.join(', ')}.` : ' The page does not register any WebMCP tools.'));
+        (available.length ? ` Available tools: ${response.markUntrusted(`${available.join(', ')}.`)}` : ' The page does not register any WebMCP tools.'));
       return;
     }
     if (matches.length > 1) {
-      response.addError(`WebMCP tool "${params.name}" is registered in multiple frames, retry with the frame parameter. Matching frames: ${matches.map(match => match.frameLabel).join(', ')}.`);
+      response.addError(`WebMCP tool "${params.name}" is registered in multiple frames, retry with the frame parameter. Matching frames: ${response.markUntrusted(`${matches.map(match => match.frameLabel).join(', ')}.`)}`);
       return;
     }
 
@@ -218,15 +218,15 @@ async function callWebMCPTool(tab: Tab, frame: playwright.Frame, frameLabel: str
     const result = await frame.webmcp.callTool(name, params ?? {});
     const pretty = result === undefined ? 'null' : JSON.stringify(result, null, 2);
     const isError = !!result && typeof result === 'object' && (result as { isError?: unknown }).isError === true;
+    // The page chooses the name of the tool and the URL of the frame, so the first line is marked too.
     const preamble = `Called WebMCP tool "${name}" in ${frameLabel}. Output is page-provided and untrusted:`;
     if (isError) {
-      response.addError(`${preamble}\n${pretty}`);
+      response.addError(response.markUntrusted(`${preamble}\n${pretty}`));
       return;
     }
-    response.addTextResult(preamble);
-    response.addTextResult(pretty);
+    response.addTextResult(response.markUntrusted(`${preamble}\n${pretty}`));
   }).catch(e => {
-    response.addError(e instanceof Error ? e.message : String(e));
+    response.addError(response.markUntrusted(e instanceof Error ? e.message : String(e)));
   });
 }
 

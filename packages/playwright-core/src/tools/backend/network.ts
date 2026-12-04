@@ -236,8 +236,10 @@ async function renderRequestPart(request: playwright.Request, part: RequestPart,
     return;
   }
   const path = await saveResponseBody(request, response, suggestedFilename);
-  if (path !== undefined)
+  if (path !== undefined) {
     response.addTextResult(path);
+    response.addUntrustedNote('file');
+  }
 }
 
 function renderHeaders(headers: Record<string, string>): string {

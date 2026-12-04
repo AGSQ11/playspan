@@ -22,7 +22,7 @@ import { actionInContext, codeframeForLanguage, renderCode, substituteSecrets } 
 import { renderModalStates } from './tab';
 import { renderWebMCPToolsYaml, webmcpToolsJSON } from './webmcp';
 import { incrementalSnapshotLegend, unchangedSnapshotMessage } from './snapshotDiff';
-import { UntrustedMarker, untrustedFileNote } from './untrusted';
+import { UntrustedMarker, untrustedCodeNote, untrustedFileNote } from './untrusted';
 
 import { isSuitableOutputDirectory, outputDir as resolveOutputDir } from './context';
 
@@ -51,6 +51,10 @@ type Section = {
   isError?: boolean;
   // The content comes from the web page.
   untrusted?: boolean;
+  // Lines from Playwright that go before and after the content. They are set only when
+  // the content of the web page is marked, so that these lines stay outside the marks.
+  before?: string[];
+  after?: string[];
   codeframe?: 'yaml' | 'js' | 'json' | 'python' | 'java' | 'csharp';
 };
 
@@ -99,6 +103,16 @@ export class Response {
     return this._untrustedMarker ? this._untrustedMarker.wrap(text) : text;
   }
 
+  /**
+   * Adds a one-line note after a result that has text of the web page and can not go inside
+   * the marks: code with the names of elements, or a link to a file with the content of the page.
+   * Adds nothing unless the marks are on.
+   */
+  addUntrustedNote(kind: 'code' | 'file') {
+    if (this._untrustedMarker)
+      this.addTextResult(kind === 'code' ? untrustedCodeNote : untrustedFileNote);
+  }
+
   private _printablePath(fileName: string): string {
     if (this._context.config.filePaths === 'absolute')
       return path.resolve(fileName);
@@ -135,8 +149,8 @@ export class Response {
     if (file.suggestedFilename || typeof data !== 'string') {
       const resolvedFile = await this.resolveClientOutputFile(file, title);
       await this.addFileResult(resolvedFile, data);
-      if (options.untrusted && this._untrustedMarker)
-        this.addTextResult(untrustedFileNote);
+      if (options.untrusted)
+        this.addUntrustedNote('file');
     } else {
       this.addTextResult(options.untrusted ? this.markUntrusted(data) : data);
     }
@@ -232,6 +246,7 @@ export class Response {
         if (!this._raw) {
           const untrustedMarker = section.untrusted ? this._untrustedMarker : undefined;
           text.push(`### ${section.title}`);
+          text.push(...section.before ?? []);
           if (untrustedMarker)
             text.push(untrustedMarker.begin());
           const open = text.length;
@@ -244,6 +259,7 @@ export class Response {
           }
           if (untrustedMarker)
             text.push(untrustedMarker.end());
+          text.push(...section.after ?? []);
         } else {
           text.push(...lines);
         }
@@ -267,6 +283,18 @@ export class Response {
       content,
       ...(this._isClose ? { isClose: true } : {}),
       ...(isError ? { isError: true } : {}),
+    };
+  }
+
+  /**
+   * Serializes an error that the tool threw. The response has only the error, the other parts are dropped.
+   * The message can have text of the web page, for example the element that an action waited for.
+   */
+  async serializeError(message: string): Promise<CallToolResult> {
+    const text = this._json ? JSON.stringify({ isError: true, error: message }, null, 2) : `### Error\n${this.markUntrusted(message)}`;
+    return {
+      content: [{ type: 'text', text: await this._enforceMaxResponseSize(this._context.redactSecrets(text), true, () => false) }],
+      isError: true,
     };
   }
 
@@ -357,11 +385,12 @@ export class Response {
 
   private async _build(): Promise<Section[]> {
     const sections: Section[] = [];
-    const addSection = (title: string, content: SectionContent, codeframe?: Section['codeframe'], key?: string, untrusted?: boolean) => {
-      const section = { title, key, content, isError: title === 'Error', codeframe, untrusted };
+    const addSection = (title: string, content: SectionContent, codeframe?: Section['codeframe'], key?: string, untrusted?: boolean, around?: Pick<Section, 'before' | 'after'>) => {
+      const section = { title, key, content, isError: title === 'Error', codeframe, untrusted, ...around };
       sections.push(section);
       return content;
     };
+    const marked = !!this._untrustedMarker;
 
     if (this._errors.length)
       addSection('Error', this._errors);
@@ -373,7 +402,7 @@ export class Response {
     const codegen = this._context.config.codegen ?? 'typescript';
     if (codegen !== 'none' && this._code.length) {
       const code = substituteSecrets(renderCode(this._code, codegen), codegen, Object.keys(this._context.config.secrets ?? {}));
-      addSection('Ran Playwright code', code, codeframeForLanguage(codegen));
+      addSection('Ran Playwright code', code, codeframeForLanguage(codegen), undefined, false, marked ? { after: [untrustedCodeNote] } : undefined);
     }
 
     // Render tab titles upon changes or when more than one tab.
@@ -388,8 +417,11 @@ export class Response {
       if (tabHeaders.length !== 1)
         addSection('Open tabs', renderTabsMarkdown(tabHeaders), undefined, undefined, tabHeaders.length > 0);
       const currentTab = tabHeaders.find(h => h.current) ?? tabHeaders[0];
-      if (currentTab) {
-        addSection('Page', renderTabMarkdown(currentTab), undefined, undefined, true);
+      if (currentTab && marked) {
+        const { fromPage, fromPlaywright } = renderTabParts(currentTab, true);
+        addSection('Page', fromPage, undefined, undefined, true, { after: fromPlaywright });
+      } else if (currentTab) {
+        addSection('Page', renderTabMarkdown(currentTab));
       } else if (this._includeSnapshot !== 'none' && !this._errors.length) {
         const error = ['No open tabs. The page was closed before a snapshot could be captured.'];
         if (this._context.config.extension)
@@ -399,8 +431,20 @@ export class Response {
     }
 
     // Handle modal states.
-    if (tabSnapshot?.modalStates.length)
-      addSection('Modal state', renderModalStates(this._context.config, tabSnapshot.modalStates), undefined, undefined, tabSnapshot.modalStates.some(state => state.type === 'dialog'));
+    const dialogs = tabSnapshot?.modalStates.filter(state => state.type === 'dialog') ?? [];
+    if (marked && dialogs.length) {
+      // The message of a dialog comes from the web page. What handles the dialog is a fact from Playwright.
+      const otherStates = tabSnapshot!.modalStates.filter(state => state.type !== 'dialog');
+      const handlers = new Set(dialogs.map(state => this._context.config.skillMode ? state.clearedBy.skill : state.clearedBy.tool));
+      addSection('Modal state', dialogs.map(state => `- [${state.description}]`), undefined, undefined, true, {
+        after: [
+          ...[...handlers].map(handler => `- A dialog can be handled by ${handler}`),
+          ...(otherStates.length ? renderModalStates(this._context.config, otherStates) : []),
+        ],
+      });
+    } else if (tabSnapshot?.modalStates.length) {
+      addSection('Modal state', renderModalStates(this._context.config, tabSnapshot.modalStates));
+    }
 
     // Handle tab snapshot and WebMCP tools.
     if (tabSnapshot && this._includeSnapshot !== 'none') {
@@ -416,8 +460,10 @@ export class Response {
           ariaSnapshot = renderWebMCPToolsYaml(webmcpListing).join('\n') + '\n\n' + ariaSnapshot;
         // The page has no snapshot while a dialog is open.
         const incremental = this._incrementalSnapshot(snapshotTab, tabSnapshot.modalStates.length ? undefined : ariaSnapshot);
-        if (incremental?.kind === 'diff') {
-          addSection('Snapshot', [incrementalSnapshotLegend, incremental.text], 'yaml', undefined, true);
+        if (incremental?.kind === 'diff' && marked) {
+          addSection('Snapshot', [incremental.text], 'yaml', undefined, true, { before: [incrementalSnapshotLegend.replace(/^# /, '')] });
+        } else if (incremental?.kind === 'diff') {
+          addSection('Snapshot', [incrementalSnapshotLegend, incremental.text], 'yaml');
         } else if (incremental?.kind === 'unchanged') {
           addSection('Snapshot', [unchangedSnapshotMessage]);
         } else if (snapshotToFile) {
@@ -458,21 +504,32 @@ export class Response {
 }
 
 export function renderTabMarkdown(tab: TabHeader): string[] {
-  const lines = [`- Page URL: ${tab.url}`];
+  const { fromPage, fromPlaywright } = renderTabParts(tab, false);
+  return [...fromPage, ...fromPlaywright];
+}
+
+// The lines about a tab in two groups: the lines with text that the web page chooses, and the facts from Playwright.
+// The server chooses the HTTP status text. With `splitStatusText` it goes to a line of its own in the first group.
+function renderTabParts(tab: TabHeader, splitStatusText: boolean): { fromPage: string[], fromPlaywright: string[] } {
+  const fromPage = [`- Page URL: ${tab.url}`];
   if (tab.title)
-    lines.push(`- Page Title: ${tab.title}`);
+    fromPage.push(`- Page Title: ${tab.title}`);
+  const fromPlaywright: string[] = [];
   if (tab.isolatedContext)
-    lines.push(`- Isolated context: ${tab.isolatedContext}`);
+    fromPlaywright.push(`- Isolated context: ${tab.isolatedContext}`);
   if (tab.crashed)
-    lines.push(`- Page status: crashed`);
+    fromPlaywright.push(`- Page status: crashed`);
   const status = tab.mainDocumentStatus;
-  if (status && (status.status < 200 || status.status >= 300))
-    lines.push(`- HTTP status: ${status.status}${status.statusText ? ' ' + status.statusText : ''}`);
+  if (status && (status.status < 200 || status.status >= 300)) {
+    if (splitStatusText && status.statusText)
+      fromPage.push(`- HTTP status text: ${status.statusText}`);
+    fromPlaywright.push(`- HTTP status: ${status.status}${!splitStatusText && status.statusText ? ' ' + status.statusText : ''}`);
+  }
   if (tab.webmcpToolCount)
-    lines.push(`- ${tab.webmcpToolCount} webmcp tool${tab.webmcpToolCount === 1 ? '' : 's'} available on the page`);
+    fromPlaywright.push(`- ${tab.webmcpToolCount} webmcp tool${tab.webmcpToolCount === 1 ? '' : 's'} available on the page`);
   if (tab.console.errors || tab.console.warnings)
-    lines.push(`- Console: ${tab.console.errors} errors, ${tab.console.warnings} warnings`);
-  return lines;
+    fromPlaywright.push(`- Console: ${tab.console.errors} errors, ${tab.console.warnings} warnings`);
+  return { fromPage, fromPlaywright };
 }
 
 export function renderTabsMarkdown(tabs: TabHeader[]): string[] {

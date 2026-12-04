@@ -26,6 +26,9 @@ export function untrustedNote(subject: string, pronoun: 'it' | 'them' = 'it'): s
 
 export const untrustedFileNote = untrustedNote('the content of this file is');
 
+// Code can not be put inside the marks, the marks would break the code block.
+export const untrustedCodeNote = untrustedNote('the element names and the texts inside this code are', 'them');
+
 /**
  * Puts text that comes from the web page between a notice and an end marker.
  * The end marker has a random id. The page can not know the id, so text of

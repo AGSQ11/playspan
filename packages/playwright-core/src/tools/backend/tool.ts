@@ -79,7 +79,7 @@ export function defineTabTool<Input extends z.Schema>(tool: TabTool<Input>): Too
           : `Error: The tool "${tool.schema.name}" can only be used when there is related modal state present.`);
       } else if (!tool.clearsModalState && modalStates.length) {
         response.addError(context.config.skillMode
-          ? modalStates.map(state => `${response.commandName ?? 'This command'} is blocked by an open ${state.description}; run ${state.clearedBy.skill} first.`).join('\n')
+          ? response.markUntrusted(modalStates.map(state => `${response.commandName ?? 'This command'} is blocked by an open ${state.description}; run ${state.clearedBy.skill} first.`).join('\n'))
           : `Error: Tool "${tool.schema.name}" does not handle the modal state.`);
       } else {
         return tool.handle(tab, params, response, signal);

@@ -136,7 +136,7 @@ export class BrowserBackend extends EventEmitter<{ disconnected: [], dynamictool
     } catch (error: any) {
       const message = context.config.skillMode && error instanceof Error ? error.message : String(error);
       const messages = [message, ...context.drainPendingUnhandledRejections().filter(reason => reason !== error).map(formatRejectionReason)];
-      responseObject = formatError(messages.join('\n\n'));
+      responseObject = await response.serializeError(messages.join('\n\n'));
     }
     if (this._disconnected || responseObject.isClose) {
       delete responseObject.isClose;

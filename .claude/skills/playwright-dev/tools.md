@@ -74,6 +74,7 @@ export default [myTool];
 - `response.registerImageResult(data, 'png'|'jpeg')` — add image
 - `response.markUntrusted(text)` — wrap text that comes from the web page in an untrusted-data notice before you add it, for example `response.addTextResult(response.markUntrusted(text))`; returns the text as is unless `--mark-untrusted` is set
 - `response.addResult(title, data, fileTemplate, { untrusted: true })` — the same for a result that can go to a file
+- `response.addUntrustedNote('code' | 'file')` — add a one-line notice after a result that has text of the web page and can not be wrapped: code with element names, or a link to a file with page content
 
 **Context tool example** (for browser-context-level operations):
 

@@ -49,7 +49,7 @@ const cookieList = defineTool({
     if (cookies.length === 0)
       response.addTextResult('No cookies found');
     else
-      response.addTextResult(cookies.map(c => `${c.name}=${c.value} (domain: ${c.domain}, path: ${c.path})`).join('\n'));
+      response.addTextResult(response.markUntrusted(cookies.map(c => `${c.name}=${c.value} (domain: ${c.domain}, path: ${c.path})`).join('\n')));
     response.addCode(`await page.context().cookies();`);
   },
 });
@@ -75,7 +75,7 @@ const cookieGet = defineTool({
     if (!cookie)
       response.addTextResult(`Cookie '${params.name}' not found`);
     else
-      response.addTextResult(`${cookie.name}=${cookie.value} (domain: ${cookie.domain}, path: ${cookie.path}, httpOnly: ${cookie.httpOnly}, secure: ${cookie.secure}, sameSite: ${cookie.sameSite})`);
+      response.addTextResult(response.markUntrusted(`${cookie.name}=${cookie.value} (domain: ${cookie.domain}, path: ${cookie.path}, httpOnly: ${cookie.httpOnly}, secure: ${cookie.secure}, sameSite: ${cookie.sameSite})`));
     response.addCode(`await page.context().cookies();`);
   },
 });
