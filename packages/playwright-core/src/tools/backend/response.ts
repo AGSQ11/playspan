@@ -398,6 +398,10 @@ export class Response {
     if (this._results.length)
       addSection('Result', this._results);
 
+    const recoveredRefs = this._context.takeRecoveredRefNotes();
+    if (recoveredRefs.length)
+      addSection('Recovered refs', recoveredRefs, undefined, 'recoveredRefs');
+
     // Code
     const codegen = this._context.config.codegen ?? 'typescript';
     if (codegen !== 'none' && this._code.length) {

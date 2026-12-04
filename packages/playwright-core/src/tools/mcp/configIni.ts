@@ -163,6 +163,7 @@ const longhandTypes: Record<string, LonghandType> = {
   'background': 'boolean',
   'closeTabsOnDisconnect': 'boolean',
   'capabilities': 'string[]',
+  'recoverStaleRefs': 'boolean',
   'redactUrlParams': 'string[]',
   'saveSession': 'boolean',
   'saveVideo': 'size',

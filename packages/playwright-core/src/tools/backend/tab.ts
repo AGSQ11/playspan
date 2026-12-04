@@ -22,6 +22,7 @@ import { locatorOrSelectorAsSelector } from '@isomorphic/locatorParser';
 import { ManualPromise } from '@isomorphic/manualPromise';
 import { eventsHelper } from '@utils/eventsHelper';
 import { disposeAll } from '@isomorphic/disposable';
+import { renderAriaSnapshotAsYaml } from '@isomorphic/ariaSnapshotRenderer';
 import { waitForCompletion, eventWaiter } from './utils';
 import { LogFile } from './logFile';
 import { ModalState } from './tool';
@@ -29,6 +30,7 @@ import { handleDialog } from './dialogs';
 import { uploadFile } from './files';
 import { listWebMCPTools } from './webmcp';
 import { SnapshotTracker } from './snapshotDiff';
+import { canRecoverRef, describeRef, findReplacementRef, recoveredRefNote } from './staleRefs';
 
 import type { AriaSnapshotJSON } from '@isomorphic/ariaSnapshot';
 import type { Disposable } from '@isomorphic/disposable';
@@ -121,6 +123,8 @@ export class Tab extends EventEmitter<TabEventsInterface> {
   private _recentEventEntries: EventEntry[] = [];
   private _webmcpTools: WebMCPListing | undefined;
   readonly snapshotTracker = new SnapshotTracker();
+  // The last snapshot in a response, kept only to recover stale refs.
+  private _shownSnapshot: { json: AriaSnapshotJSON, url: string } | undefined;
   private _consoleLog: LogFile;
   private _eventHandlerErrors: ConsoleMessage[] = [];
   private _disposables: Disposable[];
@@ -507,9 +511,21 @@ export class Tab extends EventEmitter<TabEventsInterface> {
           const ariaSnapshotJSON = root
             ? await root.ariaSnapshotJSON({ mode: 'ai', depth, boxes })
             : await this.page.ariaSnapshotJSON({ mode: 'ai', depth, boxes });
+          this._rememberShownSnapshot(ariaSnapshotJSON);
           tabSnapshot = {
             ariaSnapshot: '',
             ariaSnapshotJSON,
+            modalStates: [],
+            events: [],
+          };
+        } else if (this.context.config.recoverStaleRefs) {
+          // The JSON form has the role and name of each ref, and renders to the same text.
+          const ariaSnapshotJSON = root
+            ? await root.ariaSnapshotJSON({ mode: 'ai', depth, boxes })
+            : await this.page.ariaSnapshotJSON({ mode: 'ai', depth, boxes });
+          this._rememberShownSnapshot(ariaSnapshotJSON);
+          tabSnapshot = {
+            ariaSnapshot: renderAriaSnapshotAsYaml(ariaSnapshotJSON),
             modalStates: [],
             events: [],
           };
@@ -599,6 +615,9 @@ export class Tab extends EventEmitter<TabEventsInterface> {
 
   async targetLocators(params: { element?: string, target: string }[]): Promise<{ locator: playwright.Locator, resolved: string, selector: string }[]> {
     await this._initializedPromise;
+    // All stale refs of one call are matched against the same fresh snapshot.
+    let freshSnapshot: Promise<AriaSnapshotJSON> | undefined;
+    const takeFreshSnapshot = () => freshSnapshot ??= this.page.ariaSnapshotJSON({ mode: 'ai' });
     return Promise.all(params.map(async param => {
       if (!param.target.match(/^(f\d+)?e\d+$/)) {
         const selector = targetAsSelector(param.target, this.context.config.testIdAttribute || 'data-testid');
@@ -615,10 +634,43 @@ export class Tab extends EventEmitter<TabEventsInterface> {
           const resolved = await locator.normalize();
           return { locator, resolved: resolved.toString(), selector: locatorSelector(resolved) };
         } catch (e) {
+          const recovered = await this._recoverStaleRef(param, takeFreshSnapshot);
+          if (recovered)
+            return recovered;
           throw new Error(`Ref ${param.target} not found in the current page snapshot. Try capturing new snapshot.`);
         }
       }
     }));
+  }
+
+  private _rememberShownSnapshot(json: AriaSnapshotJSON) {
+    if (this.context.config.recoverStaleRefs)
+      this._shownSnapshot = { json, url: this.page.url() };
+  }
+
+  // Finds the element that replaced the element of a stale ref. There must be exactly one
+  // element with the same role and accessible name in the same frame of the same page.
+  private async _recoverStaleRef(param: { element?: string, target: string }, takeFreshSnapshot: () => Promise<AriaSnapshotJSON>): Promise<{ locator: playwright.Locator, resolved: string, selector: string } | undefined> {
+    const shown = this._shownSnapshot;
+    if (!this.context.config.recoverStaleRefs || !shown || shown.url !== this.page.url())
+      return;
+    const stale = describeRef(shown.json, param.target);
+    if (!stale || !canRecoverRef(stale))
+      return;
+    try {
+      const ref = findReplacementRef(await takeFreshSnapshot(), stale);
+      if (!ref)
+        return;
+      let locator = this.page.getByRef(ref);
+      if (param.element)
+        locator = locator.describe(param.element);
+      const resolved = await locator.normalize();
+      if (ref !== param.target)
+        this.context.addRecoveredRefNote(recoveredRefNote(stale, ref));
+      return { locator, resolved: resolved.toString(), selector: locatorSelector(resolved) };
+    } catch (e) {
+      return;
+    }
   }
 
   async waitForTimeout(time: number) {

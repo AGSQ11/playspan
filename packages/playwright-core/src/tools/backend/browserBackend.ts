@@ -135,7 +135,7 @@ export class BrowserBackend extends EventEmitter<{ disconnected: [], dynamictool
       this._sessionLog?.logResponse(name, parsedArguments, responseObject);
     } catch (error: any) {
       const message = context.config.skillMode && error instanceof Error ? error.message : String(error);
-      const messages = [message, ...context.drainPendingUnhandledRejections().filter(reason => reason !== error).map(formatRejectionReason)];
+      const messages = [message, ...context.takeRecoveredRefNotes(), ...context.drainPendingUnhandledRejections().filter(reason => reason !== error).map(formatRejectionReason)];
       responseObject = await response.serializeError(messages.join('\n\n'));
     }
     if (this._disconnected || responseObject.isClose) {

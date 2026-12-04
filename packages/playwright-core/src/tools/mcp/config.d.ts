@@ -304,6 +304,14 @@ export type Config = {
   settleMode?: 'fixed' | 'dom';
 
   /**
+   * Recover an element reference that is not in the current page snapshot any more, for example because the page rendered the element again.
+   * The element is found again when exactly one element in the same frame has the role and the accessible name that the reference had
+   * in the last snapshot of a response, and the page URL is the same. The response says which reference replaced the old one.
+   * Elements without an accessible name, and elements with a role that cannot have a name, such as "generic", are never recovered.
+   */
+  recoverStaleRefs?: boolean;
+
+  /**
    * Whether to send image responses to the client. Can be "allow", "omit", or "only". Defaults to "allow".
    * With "only", a response that carries an image consists of the image parts alone, without the text part.
    */

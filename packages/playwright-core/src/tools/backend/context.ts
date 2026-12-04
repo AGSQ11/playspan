@@ -72,6 +72,7 @@ export type ContextConfig = {
     settle?: number;
   };
   settleMode?: 'fixed' | 'dom';
+  recoverStaleRefs?: boolean;
   browser?: {
     contextOptions?: playwrightTypes.BrowserContextOptions;
     initScript?: string[];
@@ -142,6 +143,7 @@ export class Context {
   private _webmcpToolsSignature = '';
   private _redactUrlParamsRegex: RegExp | undefined;
 
+  private _recoveredRefNotes: string[] = [];
   private _pendingUnhandledRejections: unknown[] = [];
   private _unhandledRejectionListeners = new Set<(reason: unknown) => void>();
   private _onUnhandledRejection = (reason: unknown) => {
@@ -177,6 +179,15 @@ export class Context {
     this._setCurrentTab(undefined);
     await Promise.all([...this._browserContexts].filter(([isolatedContext]) => isolatedContext).map(([, browserContext]) => browserContext.then(c => c.close()).catch(() => {})));
     this._browserContexts.clear();
+  }
+
+  addRecoveredRefNote(note: string) {
+    this._recoveredRefNotes.push(note);
+  }
+
+  // Each note goes into the response of the tool call that recovered the ref.
+  takeRecoveredRefNotes(): string[] {
+    return this._recoveredRefNotes.splice(0);
   }
 
   drainPendingUnhandledRejections(): unknown[] {
