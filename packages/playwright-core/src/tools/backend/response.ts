@@ -21,15 +21,17 @@ import debug from 'debug';
 import { actionInContext, codeframeForLanguage, renderCode, substituteSecrets } from './codegen';
 import { renderModalStates } from './tab';
 import { renderWebMCPToolsYaml, webmcpToolsJSON } from './webmcp';
+import { incrementalSnapshotLegend, unchangedSnapshotMessage } from './snapshotDiff';
 
 import { isSuitableOutputDirectory, outputDir as resolveOutputDir } from './context';
 
 import type * as playwright from '../../..';
 import type * as actions from '@isomorphic/codegen/actions';
 import type { CodeItem } from './codegen';
-import type { TabHeader } from './tab';
+import type { Tab, TabHeader } from './tab';
 import type { CallToolResult, ImageContent, TextContent } from '@modelcontextprotocol/sdk/types.js';
 import type { Context, FilenameTemplate } from './context';
+import type { IncrementalSnapshot } from './snapshotDiff';
 
 export const requestDebug = debug('pw:mcp:request');
 
@@ -54,7 +56,7 @@ export class Response {
   private _errors: string[] = [];
   private _code: CodeItem[] = [];
   private _context: Context;
-  private _includeSnapshot: 'none' | 'full' | 'explicit' = 'none';
+  private _includeSnapshot: 'none' | 'full' | 'incremental' | 'explicit' = 'none';
   private _includeSnapshotFileName: string | undefined;
   private _includeSnapshotRoot: playwright.Locator | undefined;
   private _includeSnapshotDepth: number | undefined;
@@ -235,6 +237,16 @@ export class Response {
     };
   }
 
+  private _incrementalSnapshot(tab: Tab, ariaSnapshot: string): IncrementalSnapshot | undefined {
+    if (this._context.config.snapshot?.mode !== 'incremental')
+      return;
+    if (this._includeSnapshot === 'incremental')
+      return tab.snapshotTracker.update(ariaSnapshot);
+    // A full snapshot of the whole page is what the next incremental snapshot is compared to.
+    if (!this._includeSnapshotRoot && !this._includeSnapshotDepth && !!this._includeSnapshotBoxes === !!this._context.config.snapshot?.boxes)
+      tab.snapshotTracker.remember(ariaSnapshot);
+  }
+
   private async _enforceOutputBudget(): Promise<void> {
     const maxSize = this._context.config.outputMaxSize;
     if (!maxSize)
@@ -292,6 +304,7 @@ export class Response {
     const ariaFormat = this._includeSnapshot === 'none' ? 'none' : (this._json && !snapshotToFile ? 'json' : 'text');
     const updateWebMCP = this._includeSnapshot !== 'none'; // Collect the page's WebMCP tools whenever a snapshot is taken anyway.
     const logRelativeTo = this._context.config.filePaths === 'absolute' ? undefined : this._clientWorkspace;
+    const snapshotTab = this._context.currentTab();
     const tabSnapshot = this._context.currentTab() ? await this._context.currentTabOrDie().captureSnapshot(this._includeSnapshotRoot, this._includeSnapshotDepth, this._includeSnapshotBoxes, logRelativeTo, ariaFormat, updateWebMCP) : undefined;
     const tabHeaders = await Promise.all(this._context.tabs().map(tab => tab.headerSnapshot()));
     if (this._includeSnapshot !== 'none' || tabHeaders.some(header => header.changed)) {
@@ -323,7 +336,12 @@ export class Response {
         let ariaSnapshot = tabSnapshot.ariaSnapshot;
         if (webmcpListing?.tools.length)
           ariaSnapshot = renderWebMCPToolsYaml(webmcpListing).join('\n') + '\n\n' + ariaSnapshot;
-        if (snapshotToFile) {
+        const incremental = snapshotTab && !tabSnapshot.modalStates.length ? this._incrementalSnapshot(snapshotTab, ariaSnapshot) : undefined;
+        if (incremental?.kind === 'diff') {
+          addSection('Snapshot', [incrementalSnapshotLegend, incremental.text], 'yaml');
+        } else if (incremental?.kind === 'unchanged') {
+          addSection('Snapshot', [unchangedSnapshotMessage]);
+        } else if (snapshotToFile) {
           const suggestedFilename = this._includeSnapshotFileName === '<auto>' ? undefined : this._includeSnapshotFileName;
           const resolvedFile = await this.resolveClientOutputFile({ prefix: 'page', ext: 'yml', suggestedFilename }, 'Snapshot');
           await this._writeFile(resolvedFile, ariaSnapshot);

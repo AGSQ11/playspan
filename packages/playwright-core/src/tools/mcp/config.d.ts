@@ -294,9 +294,12 @@ export type Config = {
 
   snapshot?: {
     /**
-     * When taking snapshots for responses, specifies the mode to use.
+     * When taking snapshots for responses, specifies the mode to use. Defaults to "full".
+     * With "incremental", the snapshot after an action has only the parts of the page that changed
+     * since the previous snapshot of the same tab. The first snapshot of a tab, the first snapshot
+     * after a navigation and the snapshot of the browser_snapshot tool are full.
      */
-    mode?: 'full' | 'none';
+    mode?: 'full' | 'incremental' | 'none';
 
     /**
      * Whether to include each element's bounding box as [box=x,y,width,height] in snapshots.

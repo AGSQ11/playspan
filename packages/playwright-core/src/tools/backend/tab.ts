@@ -28,6 +28,7 @@ import { ModalState } from './tool';
 import { handleDialog } from './dialogs';
 import { uploadFile } from './files';
 import { listWebMCPTools } from './webmcp';
+import { SnapshotTracker } from './snapshotDiff';
 
 import type { AriaSnapshotJSON } from '@isomorphic/ariaSnapshot';
 import type { Disposable } from '@isomorphic/disposable';
@@ -119,6 +120,7 @@ export class Tab extends EventEmitter<TabEventsInterface> {
   private _initializedPromise: Promise<void>;
   private _recentEventEntries: EventEntry[] = [];
   private _webmcpTools: WebMCPListing | undefined;
+  readonly snapshotTracker = new SnapshotTracker();
   private _consoleLog: LogFile;
   private _eventHandlerErrors: ConsoleMessage[] = [];
   private _disposables: Disposable[];
@@ -155,6 +157,7 @@ export class Tab extends EventEmitter<TabEventsInterface> {
       eventsHelper.addEventListener(p, 'download', download => {
         this._downloadStarted(download).catch(e => debug('pw:tools:error')(e));
       }),
+      ...this.snapshotTracker.listen(p),
     ];
     // eslint-disable-next-line no-restricted-syntax
     (page as any)[tabSymbol] = this;

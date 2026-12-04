@@ -77,7 +77,7 @@ export type CLIOptions = {
   secrets?: Record<string, string>;
   sharedBrowserContext?: boolean;
   snapshotBoxes?: boolean;
-  snapshotMode?: 'full' | 'none';
+  snapshotMode?: 'full' | 'incremental' | 'none';
   storageState?: string;
   tabGroup?: boolean;
   sessionName?: string;

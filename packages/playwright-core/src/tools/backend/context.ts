@@ -58,7 +58,7 @@ export type ContextConfig = {
   redactUrlParams?: string[];
   sharedBrowserContext?: boolean;
   snapshot?: {
-    mode?: 'full' | 'none';
+    mode?: 'full' | 'incremental' | 'none';
     boxes?: boolean;
   };
   testIdAttribute?: string;
