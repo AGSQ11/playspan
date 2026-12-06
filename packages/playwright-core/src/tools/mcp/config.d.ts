@@ -283,6 +283,11 @@ export type Config = {
    * The directory for site notes that stay between runs, one markdown file per origin.
    * When set, the tools browser_memory_read and browser_memory_write are available, and
    * a navigation to a site that has notes shows them. The feature is off when not set.
+   *
+   * The file parameters of the other tools refuse each path in this directory. Thus the directory
+   * cannot be the workspace root, the output directory, or a parent of them: the server does not
+   * start with such a value. Known limit: the check at startup uses the working directory of the
+   * server as the workspace root. A workspace root that the MCP client gives later is not checked.
    * Relative paths are resolved against the config file's directory.
    */
   memoryDir?: string;
