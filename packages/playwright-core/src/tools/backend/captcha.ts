@@ -163,7 +163,7 @@ export function renderCaptchaNote(config: ContextConfig, captcha: DetectedCaptch
   if (headless) {
     lines.push(config.skillMode
       ? `- The browser is headless, so the user cannot see the page. Tell the user that there are two options: open the session with --headed, or attach to the user's browser with --extension.`
-      : `- The browser is headless, so the user cannot see the page. Tell the user that there are two options: start the server in headed mode (without --headless), or connect to the user's browser with --extension.`);
+      : `- The browser is headless, so the user cannot see the page. Tell the user that there are two options: start the server in headed mode (without --headless, and on Linux with a display), or connect to the user's browser with --extension.`);
   } else if (config.skillMode || !options.canAskHuman) {
     // Without elicitation in the client, the ask tool cannot reach the user.
     lines.push(config.skillMode

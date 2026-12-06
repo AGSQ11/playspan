@@ -22,7 +22,7 @@ test.use({
   mcpCaps: ['network'],
 });
 
-const headlessNote = `- The browser is headless, so the user cannot see the page. Tell the user that there are two options: start the server in headed mode (without --headless), or connect to the user's browser with --extension.`;
+const headlessNote = `- The browser is headless, so the user cannot see the page. Tell the user that there are two options: start the server in headed mode (without --headless, and on Linux with a display), or connect to the user's browser with --extension.`;
 const askHumanNote = `- To hand it to the user, call browser_ask_human and ask the user to solve it in the browser window, then continue.`;
 const chatNote = `- To hand it to the user, ask the user in the chat to solve it in the browser window, then continue.`;
 const oneTimeNote = `- This note is given one time for this page.`;
