@@ -170,7 +170,7 @@ export async function resolveCLIConfigForMCP(cliOptions: CLIOptions, env?: NodeJ
 function validateStartupConfig(config: MergedConfig, skillMode: boolean) {
   validateOutputDir(config.outputDir);
   validateMemoryDir(config, skillMode);
-  validateSaveTrace(config);
+  validateSaveTrace(config, skillMode);
   validateCursorDuration(config);
 }
 
@@ -214,7 +214,7 @@ function realPathOrResolved(file: string): string {
   }
 }
 
-function validateSaveTrace(config: MergedConfig) {
+function validateSaveTrace(config: MergedConfig, skillMode: boolean) {
   if (!config.saveTrace)
     return;
   // Each client starts its own trace, and a browser context records one trace at a time.
@@ -224,7 +224,8 @@ function validateSaveTrace(config: MergedConfig) {
   if (config.browser.remoteEndpoint)
     throw new Error('--save-trace is not supported with a remote browser endpoint.');
   // The trace records the calls of the passkey tools with their data, and that data has the private keys.
-  if (config.capabilities?.includes('auth'))
+  // The command line client does not use the capabilities and has no passkey commands.
+  if (!skillMode && config.capabilities?.includes('auth'))
     throw new Error('--save-trace is not supported with the "auth" capability: the trace would hold the private keys of the passkeys in plain form. Remove --save-trace, or remove "auth" from --caps.');
 }
 

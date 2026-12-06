@@ -24,7 +24,7 @@ import { test, expect, mcpServerPath } from './fixtures';
 import { inheritAndCleanEnv } from '../config/utils';
 import { tools } from '../../packages/playwright-core/lib/coreBundle';
 
-const { resolveCLIConfigForMCP } = tools;
+const { resolveCLIConfigForCLI, resolveCLIConfigForMCP } = tools;
 
 async function traceFiles(outputDir: string): Promise<string[]> {
   const files = await fs.promises.readdir(path.join(outputDir, 'traces')).catch(() => []);
@@ -324,6 +324,15 @@ test('--save-trace is not supported with the auth capability', async () => {
   await expect(resolveCLIConfigForMCP({ caps: ['vision', 'auth'] }, { PLAYWRIGHT_MCP_SAVE_TRACE: 'true' })).rejects.toThrow(message);
   expect((await resolveCLIConfigForMCP({ saveTrace: true, caps: ['vision'] }, {})).saveTrace).toBe(true);
   expect((await resolveCLIConfigForMCP({ caps: ['auth'] }, {})).capabilities).toContain('auth');
+});
+
+test('saveTrace with the auth capability is accepted by the command line client', async ({}, testInfo) => {
+  // The command line client does not use the capabilities and has no passkey commands.
+  const configFile = testInfo.outputPath('cli.config.json');
+  await fs.promises.writeFile(configFile, JSON.stringify({ saveTrace: true, capabilities: ['auth'] }));
+  const config = await resolveCLIConfigForCLI(testInfo.outputPath('profiles'), 'default', { config: configFile }, {});
+  expect(config.saveTrace).toBe(true);
+  await expect(resolveCLIConfigForMCP({ config: configFile }, {})).rejects.toThrow('--save-trace is not supported with the "auth" capability');
 });
 
 test('--save-trace with --caps=auth stops the server at startup', async () => {
