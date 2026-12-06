@@ -199,9 +199,18 @@ export type ApprovalRequest = {
   hasElementTargets: boolean;
 };
 
+// The reason that the model gets when the tool call does not run.
+// `fromPage` is set when the message can have text of the web page.
+export type ApprovalRefusal = { message: string, fromPage?: boolean };
+
 // Asks the user to approve the tool call. Returns undefined when the user approved it,
 // and the reason to give to the model in all other cases.
-export async function requestApproval(context: Context, request: ApprovalRequest, client: ClientRequests | undefined, signal?: AbortSignal): Promise<string | undefined> {
+export async function requestApproval(context: Context, request: ApprovalRequest, client: ClientRequests | undefined, signal?: AbortSignal): Promise<ApprovalRefusal | undefined> {
+  const message = await requestApprovalMessage(context, request, client, signal);
+  return typeof message === 'string' ? { message } : message;
+}
+
+async function requestApprovalMessage(context: Context, request: ApprovalRequest, client: ClientRequests | undefined, signal?: AbortSignal): Promise<string | ApprovalRefusal | undefined> {
   const { toolName, toolArgs } = request;
   const targets = request.hasElementTargets && toolName !== kWebMCPCallToolName ? collectTargets(toolArgs) : [];
   let subject: ApprovalSubject;
@@ -209,7 +218,8 @@ export async function requestApproval(context: Context, request: ApprovalRequest
     subject = await describeSubject(context, toolName, targets, { withTitle: true });
   } catch (error) {
     // No request is sent for a target that is not there. The model gets the error of the tool.
-    return String(error);
+    // The error of a selector can list elements of the page.
+    return { message: String(error), fromPage: true };
   }
 
   // The lines of the server come first. The arguments of the model come last, with a label.

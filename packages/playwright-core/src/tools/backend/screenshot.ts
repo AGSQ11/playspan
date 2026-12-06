@@ -94,7 +94,7 @@ const screenshot = defineTabTool({
 
     await response.addFileResult(resolvedFile, data);
     if (labels)
-      response.addTextResult(renderLabelList(labels).join('\n'));
+      response.addTextResult(renderLabelList(labels, text => response.markUntrusted(text)).join('\n'));
     if (!params.filename)
       await response.registerImageResult(data, fileType);
   }

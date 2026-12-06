@@ -50,7 +50,7 @@ const memoryRead = defineTool({
   handle: async (context, params, response) => {
     const origin = await resolveOrigin(context, params.origin);
     const notes = await readSiteMemory(context, origin);
-    response.addTextResult(notes ? renderSiteMemory(origin, notes) : `No notes for ${origin}.`);
+    response.addTextResult(notes ? renderSiteMemory(origin, notes, response) : `No notes for ${origin}.`);
   },
 });
 

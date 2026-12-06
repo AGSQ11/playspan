@@ -125,25 +125,26 @@ export class BrowserBackend extends EventEmitter<{ disconnected: [], dynamictool
       handle = webmcpTool.handle;
     }
 
+    const cwd = rawArguments._meta?.cwd;
+    const raw = !!rawArguments._meta?.raw;
+    const response = new Response(context, name, parsedArguments, { relativeTo: cwd, raw, json, commandName, canAskHuman: !!client?.elicit });
+
     // The approval gate. Each tool call passes through here, so no tool can skip it.
     // The ask tool is the way to reach the user, a gate on it only asks the user twice.
     if (name !== askHumanToolName && requiresApproval(context.config.requireApproval, name, parsedArguments)) {
       const refusal = await requestApproval(context, { toolName: name, toolArgs: parsedArguments, hasElementTargets: !!tool }, client, signal);
       if (refusal) {
-        const refusalResult = formatError(refusal);
+        const refusalResult = formatError(refusal.fromPage ? response.markUntrusted(refusal.message) : refusal.message);
         this._sessionLog?.logResponse(name, parsedArguments, refusalResult);
         return refusalResult;
       }
     }
 
-    const cwd = rawArguments._meta?.cwd;
-    const raw = !!rawArguments._meta?.raw;
-    const response = new Response(context, name, parsedArguments, { relativeTo: cwd, raw, json, commandName, canAskHuman: !!client?.elicit });
     let responseObject: mcpServer.CallToolResult & { isClose?: boolean };
     try {
       await handle(parsedArguments, response);
       for (const reason of context.drainPendingUnhandledRejections())
-        response.addError(formatRejectionReason(reason));
+        response.addError(response.markUntrusted(formatRejectionReason(reason)));
       responseObject = await response.serialize();
       this._sessionLog?.logResponse(name, parsedArguments, responseObject);
     } catch (error: any) {

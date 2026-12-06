@@ -406,7 +406,8 @@ export class Response {
 
     const recoveredRefs = this._context.takeRecoveredRefNotes();
     if (recoveredRefs.length)
-      addSection('Recovered refs', recoveredRefs, undefined, 'recoveredRefs');
+      // A note has the role and the name that the page gave to the element.
+      addSection('Recovered refs', recoveredRefs, undefined, 'recoveredRefs', true, marked ? { after: ['- A stale ref was replaced. Check in the snapshot that each new ref is the element you meant before you continue.'] } : undefined);
 
     // Code
     const codegen = this._context.config.codegen ?? 'typescript';

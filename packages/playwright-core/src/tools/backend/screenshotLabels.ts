@@ -169,12 +169,12 @@ function isTopElementInPage(element: Element, arg: { point: { x: number, y: numb
   return false;
 }
 
-export function renderLabelList(result: ElementLabels): string[] {
+// The names of the elements come from the web page, `markUntrusted` marks the lines that have them.
+export function renderLabelList(result: ElementLabels, markUntrusted: (text: string) => string): string[] {
   if (!result.labels.length)
     return ['No interactive elements are visible in the viewport, no labels were drawn.'];
   const lines = ['Labels (ref — role "name"):'];
-  for (const label of result.labels)
-    lines.push(`- ${label.ref} — ${label.role}${label.name ? ` ${JSON.stringify(label.name)}` : ''}`);
+  lines.push(markUntrusted(result.labels.map(label => `- ${label.ref} — ${label.role}${label.name ? ` ${JSON.stringify(label.name)}` : ''}`).join('\n')));
   if (result.total > result.labels.length)
     lines.push(`Only the first ${result.labels.length} of ${result.total} interactive elements have a label. Scroll or zoom in to see the others.`);
   return lines;

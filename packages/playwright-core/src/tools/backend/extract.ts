@@ -114,7 +114,8 @@ const extractContent = defineTabTool({
       result = await extractFromFrame(tab.page.mainFrame(), null, state, 0);
     }
 
-    response.addTextResult(`Content root: ${result.root}`);
+    // The description of the root has the id and the role that the page gave to the element.
+    response.addTextResult(response.markUntrusted(`Content root: ${result.root}`));
     if (state.includedFrames && format !== 'tables')
       response.addTextResult(`Iframes: the content of each iframe is between the lines "[iframe ${state.boundary} start: <origin>]" and "[iframe ${state.boundary} end]".`);
     if (state.skippedFrames)
@@ -130,7 +131,7 @@ const extractContent = defineTabTool({
 
     if (format === 'tables') {
       response.addTextResult(`Tables: ${result.tables.length}`);
-      await response.addResult('Extracted tables', formatTables(result.tables), { prefix: 'tables', ext: 'json', suggestedFilename: params.filename });
+      await response.addResult('Extracted tables', formatTables(result.tables), { prefix: 'tables', ext: 'json', suggestedFilename: params.filename }, { untrusted: true });
       return;
     }
     if (!result.content) {
@@ -141,7 +142,7 @@ const extractContent = defineTabTool({
     }
     if (!params.filename)
       response.addTextResult('');
-    await response.addResult('Extracted content', result.content, { prefix: 'content', ext: format === 'markdown' ? 'md' : 'txt', suggestedFilename: params.filename });
+    await response.addResult('Extracted content', result.content, { prefix: 'content', ext: format === 'markdown' ? 'md' : 'txt', suggestedFilename: params.filename }, { untrusted: true });
   },
 });
 

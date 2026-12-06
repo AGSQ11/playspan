@@ -183,14 +183,15 @@ export async function writeSiteMemory(context: Context, origin: string, text: st
 }
 
 // Each line of the notes is a markdown quote, so the notes cannot look like a different part of the response.
-export function renderSiteMemory(origin: string, notes: string): string {
+// With `response`, the notes are marked as untrusted when the marks are on: an earlier run wrote them from what the pages showed.
+export function renderSiteMemory(origin: string, notes: string, response?: Response): string {
   let cut = '';
   if (Buffer.byteLength(notes, 'utf-8') > maxSiteMemoryBytes) {
     notes = Buffer.from(notes, 'utf-8').subarray(0, maxSiteMemoryBytes).toString('utf-8');
     cut = `\nThe notes file is larger than ${maxSiteMemoryBytes} bytes, the end is not shown.`;
   }
   const quoted = notes.replace(lineBreaks, '\n').split('\n').map(line => line ? '> ' + line : '>').join('\n');
-  return `Site memory for ${origin}\n${siteMemoryLabel}\n${quoted}${cut}`;
+  return `Site memory for ${origin}\n${siteMemoryLabel}\n${response ? response.markUntrusted(quoted) : quoted}${cut}`;
 }
 
 // Tells about the notes of the site that a navigation went to. Does nothing when the site has no notes.
@@ -212,7 +213,7 @@ export async function addSiteMemoryToResponse(context: Context, url: string, res
   if (!notes)
     return;
   if (notes.length <= maxInlineSiteMemoryChars)
-    response.addTextResult(renderSiteMemory(origin, notes));
+    response.addTextResult(renderSiteMemory(origin, notes, response));
   else
     response.addTextResult(`Site memory for ${origin}: there are ${notes.length} characters of notes, too many to show here. Call browser_memory_read to read them.\n${siteMemoryLabel}`);
 }
