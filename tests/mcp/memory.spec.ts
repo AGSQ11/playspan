@@ -17,8 +17,9 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { spawnSync } from 'child_process';
 
-import { test, expect, parseResponse } from './fixtures';
+import { test, expect, mcpServerPath, parseResponse } from './fixtures';
 import { tools as coreTools } from '../../packages/playwright-core/lib/coreBundle';
 
 import type { TestInfo } from '@playwright/test';
@@ -800,9 +801,10 @@ test('--memory-dir cannot be the workspace root, the output directory, or a pare
   expect(config.memoryDir).toBe(path.join(outputDir, 'memory'));
 });
 
-test('--memory-dir that has the workspace root stops the server at startup', async ({ startClient }, testInfo) => {
+test('--memory-dir that has the workspace root stops the server at startup', async ({}, testInfo) => {
   const cwd = testInfo.outputPath('workspace');
   await fs.promises.mkdir(cwd, { recursive: true });
-  const error = await startClient({ args: ['--memory-dir', testInfo.outputPath()], cwd }).catch(e => e);
-  expect(error).toBeInstanceOf(Error);
+  const result = spawnSync(process.execPath, [...mcpServerPath, '--headless', '--memory-dir', testInfo.outputPath()], { cwd, encoding: 'utf-8', input: '', timeout: 30000 });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(`--memory-dir cannot be the workspace root or a parent directory of it: ${testInfo.outputPath()} has the workspace root ${fs.realpathSync(cwd)}.`);
 });
