@@ -199,3 +199,17 @@ test('should respect maxResponseSize in the ini config file', async ({ startClie
 
   expect(await callForText(client, longResult)).toContain('### Response truncated');
 });
+
+test('should apply --max-response-size to the result of browser_extract_content', async ({ startClient, server }) => {
+  server.setContent('/', `<title>Article</title><main>${Array.from({ length: 200 }, (_, i) => `<p>paragraph ${String(i).padStart(3, '0')} ${'x'.repeat(40)}</p>`).join('')}</main>`, 'text/html');
+  const { client } = await startClient({ args: ['--max-response-size=2000'] });
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+
+  const text = await callForText(client, { name: 'browser_extract_content' });
+  const [head, note] = text.split('\n### Response truncated\n');
+  expect(head.length).toBeLessThanOrEqual(2000);
+  expect(head).toMatch(/^### Result\nContent root: main \(the only main landmark of the page\)\n\nparagraph 000 x+\n/);
+  expect(head).not.toContain('paragraph 199 ');
+  expect(note).toBeTruthy();
+  expect(await fs.promises.readFile(fullResponseFile(text), 'utf-8')).toContain('paragraph 199 ');
+});
