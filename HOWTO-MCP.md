@@ -12,14 +12,11 @@ Prerequisite: Node.js 20 or later (`engines` in `package.json`).
 ```bash
 git clone https://github.com/AGSQ11/playspan /opt/playspan
 cd /opt/playspan
-git switch claude/charming-mccarthy-3v1qpr
 npm ci
 npm run build
 ```
 
-The new options are on the branch `claude/charming-mccarthy-3v1qpr`, not on `main`.
 `npm run build` also builds the browser extension into `packages/extension/dist`.
-The build takes about 20 seconds.
 
 Start the server from the checkout:
 
@@ -44,6 +41,15 @@ cd /opt/playspan
 node packages/playwright/cli.js install chromium firefox
 ```
 
+To get the system libraries that the browsers need on Debian or Ubuntu, use one of these.
+Both ask for sudo (both are in `--help`; I did not run them here):
+
+```bash
+cd /opt/playspan
+sudo node packages/playwright/cli.js install-deps chromium firefox
+node packages/playwright/cli.js install --with-deps chromium firefox
+```
+
 On Linux, browsers go to `~/.cache/ms-playwright` (or `$XDG_CACHE_HOME/ms-playwright`).
 Set `PLAYWRIGHT_BROWSERS_PATH` to use another path.
 For Google Chrome or Microsoft Edge, install the system browser with your package manager.
@@ -65,11 +71,13 @@ A missing browser shows as an error in the first tool call.
 | Firefox (from Playwright) | `--browser firefox` | `install firefox` |
 | WebKit (from Playwright) | `--browser webkit` | `install webkit` |
 
+`--browser chrome` is the default. It needs Google Chrome installed on the system.
+`--browser chromium` uses the browser that Playwright installed.
 The help text lists `chrome`, `firefox`, `webkit` and `msedge`.
-The code also accepts `chromium`, `chrome-beta`, `chrome-dev`, `chrome-canary` and the same four for `msedge`.
+The code also accepts `chromium`, `chrome-beta`, `chrome-dev`, `chrome-canary`, the same four for `msedge`, and `moz-firefox`, `moz-firefox-beta`, `moz-firefox-nightly` (system Firefox).
 I ran `chrome`, `chromium` and `firefox`.
 I ran `msedge` only on a host without Edge: it gives a clear "not found" error.
-Without `--browser`, the server uses the `chrome` channel (read in code, not run).
+An unknown value gives no error. The server uses Chrome instead (I ran `--browser foo`: the user agent was Chrome).
 
 ```bash
 node /opt/playspan/packages/playwright-core/lib/entry/mcp.js --browser chrome
@@ -132,8 +140,13 @@ Both gave the expected error: `Playwright Extension not found in ".../Default"`.
 I did not run a full connection to Edge.
 
 For Firefox, use `--browser firefox`.
-This starts a Playwright Firefox.
-It has no access to your own Firefox profile.
+This starts the Firefox that Playwright installed.
+To use a Firefox that is on the system, use `--browser moz-firefox`.
+On Linux, `moz-firefox` looks only at `/snap/bin/firefox`. `moz-firefox-beta` looks at `/opt/firefox-beta/firefox`. `moz-firefox-nightly` looks at `/opt/firefox-nightly/firefox`.
+Another path, for example a Debian `firefox-esr`, needs `--executable-path`.
+I ran `--browser moz-firefox`: without Firefox at `/snap/bin/firefox` it fails with `Cannot find Firefox installation`.
+With `--executable-path` set to a Firefox binary it started.
+I did not check which profile a system Firefox uses.
 Do not use `--extension` with `--browser firefox`:
 - `--extension --browser firefox` does not fail. It looks for Chrome instead (I ran it).
 - `--cdp-endpoint extension://firefox` fails with `Unknown browser channel "firefox"`.
@@ -170,7 +183,6 @@ I ran this and `claude mcp list` showed the server as connected.
 Add `--scope project` to write `.mcp.json` in the project, or `--scope user` for all projects.
 
 Claude Desktop: put the generic block in `claude_desktop_config.json`, then restart the app.
-- Linux: `~/.config/Claude/claude_desktop_config.json`
 - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
 - Windows: `%AppData%\Claude\claude_desktop_config.json`
 
@@ -215,7 +227,7 @@ Use `--shared-browser-context` when several HTTP clients must share one browser.
 
 "Config key" is the key in the file you pass with `--config`.
 "Env var" is the environment variable.
-The order of precedence is: config file, then env vars, then flags.
+Flags win over env vars. Env vars win over the config file.
 
 | Flag | Config key | Env var | What it does | Caution |
 |------|------------|---------|--------------|---------|
@@ -240,9 +252,10 @@ Related: `--output-dir` sets where traces, full responses and other files go.
 ### Hard limits
 
 - `--save-trace` and `--caps=auth` together: the server does not start. Reason: the trace would hold passkey private keys.
-- With `--caps=auth`, `browser_start_tracing` returns an error. I ran both cases.
+- `browser_start_tracing` exists only with `--caps=devtools`. Without it, the result is `Tool "browser_start_tracing" not found` (I ran this).
+- With `--caps=auth,devtools`, `browser_start_tracing` returns an error. I ran this and the `--save-trace` start case.
 - `--save-trace` does not start with `--shared-browser-context` or with `--endpoint`.
-- With `--save-trace`, `browser_start_tracing` and `browser_stop_tracing` return an error.
+- With `--save-trace` and `--caps=devtools`, `browser_start_tracing` and `browser_stop_tracing` return an error (read in code, not run).
 - `browser_close` returns the trace path. If the browser or server stops another way, the path goes to stderr as `Trace saved: <path>`.
 - The server only detects a CAPTCHA and tells the agent to hand it to a person. There is no solver.
 - A headless browser cannot show a CAPTCHA to a person. Use headed mode or `--extension`.
@@ -252,6 +265,14 @@ Related: `--output-dir` sets where traces, full responses and other files go.
 - `--require-approval` with a partial list is not full control. `browser_evaluate` and `browser_run_code_unsafe` can do what the other tools do. The server prints a warning on stderr.
 
 ### Profile: autonomous agent (no person present)
+
+Create the directories first. This example runs the server as the user `agent`:
+
+```bash
+sudo install -d -o agent -g agent -m 700 /var/lib/playspan /var/lib/playspan/memory /var/lib/playspan/out
+```
+
+Then start the server as `agent`:
 
 ```bash
 node /opt/playspan/packages/playwright-core/lib/entry/mcp.js \
@@ -267,7 +288,7 @@ Notes:
 - No `--require-approval`: no person is there to answer, so the gated tools would not run.
 - Keep `/var/lib/playspan/out` private. The trace holds typed text and network data.
 - Need TOTP or passkeys? Add `--caps auth` and `--secrets /etc/playspan/secrets.env`, and remove `--save-trace`.
-- `--isolated` keeps the profile in memory. Use `--user-data-dir` or `--storage-state` if the agent needs a saved login.
+- `--isolated` keeps the profile in memory. If the agent needs a saved login, remove `--isolated` first, then add `--user-data-dir` or `--storage-state`. With both `--isolated` and `--user-data-dir` the server stops (`Browser userDataDir is not supported in isolated mode.`).
 
 ### Profile: safe, with a person present
 
@@ -288,7 +309,7 @@ Notes:
 
 | Problem | Cause and fix |
 |---------|---------------|
-| No display on the host. | On Linux without `DISPLAY`, the server runs headless. For a headed browser, run `xvfb-run -a node /opt/playspan/packages/playwright-core/lib/entry/mcp.js --browser chrome`. I checked the user agent: `HeadlessChrome` without xvfb, `Chrome` with xvfb. |
+| No display on the host. | On Linux without `DISPLAY`, the server runs headless. For a headed browser, install xvfb (`sudo apt-get install -y xvfb`; on this host `xvfb-run` belongs to the `xvfb` package) and run `xvfb-run -a node /opt/playspan/packages/playwright-core/lib/entry/mcp.js --browser chrome`. I checked the user agent: `HeadlessChrome` without xvfb, `Chrome` with xvfb. |
 | `Chromium distribution 'msedge' is not found` | The browser is not installed. Install it, then call the tool again. This error shows at the first tool call. |
 | `Playwright Extension not found in ".../Default"` | The extension is not in that profile. Load `packages/extension/dist` there, or pass `--profile-dir-name`. |
 | The client shows `Connection closed` at start. | The server stopped on a bad option. Run the same command in a shell and read stderr. I saw this for `--memory-dir .`, for `--save-trace` with `--caps auth`, and for an unknown `--require-approval` name. |
