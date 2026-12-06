@@ -61,14 +61,16 @@ test('a session with all the new options of the server completes without an erro
     return text;
   };
 
-  await call('browser_memory_write', { origin: server.PREFIX, text: '- The coupon field is above the button.' });
-  // The notes of the site come with the navigation, inside the marks.
+  // A write is for the site of the current page, so the first visit saves the notes.
+  await call('browser_navigate', { url: server.PREFIX });
+  await call('browser_memory_write', { text: '- The coupon field is above the button.' });
+  // The notes of the site come with the next navigation, inside the marks.
   const navigated = await call('browser_navigate', { url: server.PREFIX });
   expect(navigated).toMatch(/Site memory for \S+\n.*\n\[UNTRUSTED: [^\n]*\n> - The coupon field is above the button\.\n\[\/UNTRUSTED [0-9a-f]{12}\]/);
 
   const snapshot = await call('browser_snapshot');
-  const textbox = snapshot.match(/textbox "Coupon" \[ref=(e\d+)\]/)![1];
-  const button = snapshot.match(/button "Add" \[ref=(e\d+)\]/)![1];
+  const textbox = snapshot.match(/textbox "Coupon" \[ref=(\w+)\]/)![1];
+  const button = snapshot.match(/button "Add" \[ref=(\w+)\]/)![1];
 
   await call('browser_type', { element: 'Coupon', target: textbox, text: 'SALE' });
   // The response of the click has only the change of the page.
