@@ -141,6 +141,7 @@ export type FullConfig = MergedConfig & {
 export async function resolveConfig(config: Config): Promise<FullConfig> {
   const merged = withExtensionURL(mergeConfig(defaultConfig, config));
   const browser = await validateBrowserConfig(merged.browser);
+  validateStartupConfig(merged, false);
   return { ...merged, browser };
 }
 
@@ -159,12 +160,18 @@ export async function resolveCLIConfigForMCP(cliOptions: CLIOptions, env?: NodeJ
   if (browser.launchOptions.headless === undefined)
     browser.launchOptions.headless = os.platform() === 'linux' && !process.env.DISPLAY;
 
-  validateOutputDir(result.outputDir);
-  validateMemoryDir(result, false);
-  validateSaveTrace(result);
-  validateCursorDuration(result);
+  validateStartupConfig(result, false);
 
   return { ...result, browser, configFile };
+}
+
+// The checks of the options that each way to start the server runs: the MCP command line,
+// the command line client and createConnection().
+function validateStartupConfig(config: MergedConfig, skillMode: boolean) {
+  validateOutputDir(config.outputDir);
+  validateMemoryDir(config, skillMode);
+  validateSaveTrace(config);
+  validateCursorDuration(config);
 }
 
 function validateOutputDir(outputDir: string | undefined) {
@@ -274,10 +281,7 @@ export async function resolveCLIConfigForCLI(daemonProfilesDir: string, sessionN
 
   const browser = await validateBrowserConfig(result.browser);
 
-  validateOutputDir(result.outputDir);
-  validateMemoryDir(result, true);
-  validateSaveTrace(result);
-  validateCursorDuration(result);
+  validateStartupConfig(result, true);
 
   if (!result.extension && !browser.isolated && !browser.userDataDir && !browser.remoteEndpoint && !browser.cdpEndpoint) {
     // No custom value provided, use the daemon data dir.
