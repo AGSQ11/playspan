@@ -238,7 +238,7 @@ test('browser_memory_write keeps the notes of an unusual host name inside the me
     // A name that is too long is cut, and gets a hash of the origin.
     { host: longHost, file: expect.stringMatching(new RegExp(`^http_a{63}\\.b{30}~[0-9a-f]{20}\\.md$`)) },
   ];
-  const files: string[] = [];
+  const files: unknown[] = [];
   for (const { host, file } of hosts) {
     const origin = `http://${host}:${server.PORT}`;
     await client.callTool({ name: 'browser_navigate', arguments: { url: origin + '/hello-world' } });
@@ -249,7 +249,9 @@ test('browser_memory_write keeps the notes of an unusual host name inside the me
       result: `Saved the notes for ${origin}: 7 of 16384 bytes used.`,
     });
     files.push(file);
-    expect((await fs.promises.readdir(memoryDir)).sort(), host).toEqual([...files].sort());
+    const names = await fs.promises.readdir(memoryDir);
+    expect(names, host).toHaveLength(files.length);
+    expect(names, host).toEqual(expect.arrayContaining(files));
     expect(await client.callTool({
       name: 'browser_memory_read',
       arguments: { origin },
