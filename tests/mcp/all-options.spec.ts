@@ -63,7 +63,7 @@ test('a session with all the new options of the server completes without an erro
 
   // A write is for the site of the current page, so the first visit saves the notes.
   await call('browser_navigate', { url: server.PREFIX });
-  await call('browser_memory_write', { text: '- The coupon field is above the button.' });
+  await call('browser_memory_write', { origin: server.PREFIX, text: '- The coupon field is above the button.' });
   // The notes of the site come with the next navigation, inside the marks.
   const navigated = await call('browser_navigate', { url: server.PREFIX });
   expect(navigated).toMatch(/Site memory for \S+\n.*\n\[UNTRUSTED: [^\n]*\n> - The coupon field is above the button\.\n\[\/UNTRUSTED [0-9a-f]{12}\]/);
@@ -86,7 +86,7 @@ test('a session with all the new options of the server completes without an erro
   expect(screenshot).toContain(`- ${textbox} — textbox "Coupon"`);
   expect(screenshot).toContain(`- ${button} — button "Add"`);
 
-  await call('browser_memory_write', { text: '- The button adds the coupon.' });
+  await call('browser_memory_write', { origin: server.PREFIX, text: '- The button adds the coupon.' });
   expect(await call('browser_memory_read')).toContain('> - The coupon field is above the button.\n> - The button adds the coupon.');
 
   expect(await call('browser_close')).toMatch(/- \[Trace\]\(.*traces[\\/]trace-\d+\.trace\)/);

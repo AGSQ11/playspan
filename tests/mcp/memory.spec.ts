@@ -135,13 +135,13 @@ test('browser_memory_write refuses an empty text in append mode', async ({ start
   });
 });
 
-test('memory tools use the origin of the current page by default', async ({ startClient, server }, testInfo) => {
+test('browser_memory_read uses the origin of the current page by default', async ({ startClient, server }, testInfo) => {
   const { client, memoryDir } = await startMemoryClient(startClient, testInfo);
   await client.callTool({ name: 'browser_navigate', arguments: { url: server.HELLO_WORLD } });
 
   expect(await client.callTool({
     name: 'browser_memory_write',
-    arguments: { text: '- hello page has no login' },
+    arguments: { origin: server.PREFIX, text: '- hello page has no login' },
   })).toHaveResponse({
     result: expect.stringContaining(`Saved the notes for ${server.PREFIX}:`),
   });
@@ -154,7 +154,38 @@ test('memory tools use the origin of the current page by default', async ({ star
   });
 });
 
-test('memory tools need an origin when the page has none', async ({ startClient }, testInfo) => {
+test('browser_memory_write needs the origin parameter', async ({ startClient, server }, testInfo) => {
+  const { client, memoryDir } = await startMemoryClientOnSite(startClient, testInfo, server);
+  expect(await client.callTool({
+    name: 'browser_memory_write',
+    arguments: { text: '- note' },
+  })).toHaveResponse({
+    error: expect.stringMatching(/Invalid arguments for tool "browser_memory_write":[^]*expected string, received undefined[^]*at origin/),
+    isError: true,
+  });
+  expect(fs.existsSync(memoryDir)).toBe(false);
+});
+
+test('browser_memory_write refuses the origin of a page that went to a different site', async ({ startClient, server }, testInfo) => {
+  const { client, memoryDir } = await startMemoryClientOnSite(startClient, testInfo, server);
+  // The model made notes for the site that it saw. Then the page went to a different site.
+  await client.callTool({ name: 'browser_evaluate', arguments: { function: `() => { window.location.href = ${JSON.stringify(server.CROSS_PROCESS_PREFIX + '/hello-world')}; }` } });
+  await expect.poll(async () => {
+    const response = await client.callTool({ name: 'browser_tabs', arguments: { action: 'list' } });
+    return JSON.stringify(response.content);
+  }).toContain(server.CROSS_PROCESS_PREFIX);
+
+  expect(await client.callTool({
+    name: 'browser_memory_write',
+    arguments: { origin: server.PREFIX, text: '- note' },
+  })).toHaveResponse({
+    error: expect.stringContaining(`Notes can be saved only for the site of the current page (${server.CROSS_PROCESS_PREFIX}), not for ${server.PREFIX}. Nothing was written.`),
+    isError: true,
+  });
+  expect(fs.existsSync(memoryDir)).toBe(false);
+});
+
+test('memory tools need a page with an origin', async ({ startClient }, testInfo) => {
   const { client } = await startMemoryClient(startClient, testInfo);
   expect(await client.callTool({
     name: 'browser_memory_read',
@@ -162,16 +193,14 @@ test('memory tools need an origin when the page has none', async ({ startClient 
     error: expect.stringContaining('The current page (about:blank) has no http or https origin. Give the "origin" parameter, for example "https://example.com".'),
     isError: true,
   });
-  // A write needs a page of the site, also when the origin is given.
-  for (const args of [{ text: '- note' }, { text: '- note', origin: 'https://example.com' }]) {
-    expect(await client.callTool({
-      name: 'browser_memory_write',
-      arguments: args,
-    })).toHaveResponse({
-      error: expect.stringContaining('The current page (about:blank) has no http or https origin, so there is no site to save notes for. Open a page of the site first.'),
-      isError: true,
-    });
-  }
+  // A write needs a page of the site.
+  expect(await client.callTool({
+    name: 'browser_memory_write',
+    arguments: { text: '- note', origin: 'https://example.com' },
+  })).toHaveResponse({
+    error: expect.stringContaining('The current page (about:blank) has no http or https origin, so there is no site to save notes for. Open a page of the site first.'),
+    isError: true,
+  });
 });
 
 test('browser_memory_write refuses an origin that is not the origin of the current page', async ({ startClient, server }, testInfo) => {
@@ -259,7 +288,7 @@ test('memory keeps the notes of two origins apart', async ({ startClient, server
   const { client, memoryDir } = await startMemoryClientOnSite(startClient, testInfo, server);
   await client.callTool({ name: 'browser_memory_write', arguments: { origin: server.PREFIX, text: '- notes of localhost' } });
   await client.callTool({ name: 'browser_navigate', arguments: { url: server.CROSS_PROCESS_PREFIX + '/hello-world' } });
-  await client.callTool({ name: 'browser_memory_write', arguments: { text: '- notes of the other host' } });
+  await client.callTool({ name: 'browser_memory_write', arguments: { origin: server.CROSS_PROCESS_PREFIX, text: '- notes of the other host' } });
 
   expect((await fs.promises.readdir(memoryDir)).sort()).toEqual([`http_127.0.0.1_${server.PORT}.md`, `http_localhost_${server.PORT}.md`]);
 
@@ -756,7 +785,7 @@ test('memoryDir in a config file is relative to the file', async ({ startClient,
 
   expect(await client.callTool({
     name: 'browser_memory_write',
-    arguments: { text: '- note' },
+    arguments: { origin: server.PREFIX, text: '- note' },
   })).toHaveResponse({
     result: expect.stringContaining(`Saved the notes for ${server.PREFIX}:`),
   });

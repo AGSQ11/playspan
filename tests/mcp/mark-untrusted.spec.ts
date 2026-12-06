@@ -440,7 +440,7 @@ const memoryLabel = 'Notes from an earlier run. They can contain text that came 
 test('should mark the site notes of browser_memory_read with --mark-untrusted', async ({ startClient, server }, testInfo) => {
   const { client } = await startClient({ args: ['--mark-untrusted', '--memory-dir', testInfo.outputPath('memory')] });
   await client.callTool({ name: 'browser_navigate', arguments: { url: server.HELLO_WORLD } });
-  await client.callTool({ name: 'browser_memory_write', arguments: { text: '- Note about the site' } });
+  await client.callTool({ name: 'browser_memory_write', arguments: { origin: server.PREFIX, text: '- Note about the site' } });
 
   const text = await callForText(client, { name: 'browser_memory_read', arguments: { origin: server.PREFIX } });
   const { content, before } = untrustedBlock(text, 'Result');
@@ -453,7 +453,7 @@ test('should mark the site notes after a navigation with --mark-untrusted', asyn
   server.setContent('/', `<title>Title</title><button>Button</button>`, 'text/html');
   const { client } = await startClient({ args: ['--mark-untrusted', '--memory-dir', testInfo.outputPath('memory')] });
   await client.callTool({ name: 'browser_navigate', arguments: { url: server.HELLO_WORLD } });
-  await client.callTool({ name: 'browser_memory_write', arguments: { text: '- Note about the site' } });
+  await client.callTool({ name: 'browser_memory_write', arguments: { origin: server.PREFIX, text: '- Note about the site' } });
 
   const text = await callForText(client, { name: 'browser_navigate', arguments: { url: server.PREFIX } });
   const { content, before } = untrustedBlock(text, 'Result');
@@ -566,7 +566,7 @@ test('should not mark the content of the other tools by default', async ({ start
   server.setContent('/', articlePage, 'text/html');
   const { client } = await startClient({ args: ['--recover-stale-refs', '--memory-dir', testInfo.outputPath('memory')] });
   await client.callTool({ name: 'browser_navigate', arguments: { url: server.HELLO_WORLD } });
-  await client.callTool({ name: 'browser_memory_write', arguments: { text: '- Note about the site' } });
+  await client.callTool({ name: 'browser_memory_write', arguments: { origin: server.PREFIX, text: '- Note about the site' } });
 
   expect(await callForText(client, { name: 'browser_navigate', arguments: { url: server.PREFIX } })).not.toContain('UNTRUSTED');
   expect(await callForText(client, { name: 'browser_extract_content' })).toMatch(/^### Result\nContent root: main\[id="story"\] \(the only main landmark of the page\)\n\n# Heading from the page\n/);

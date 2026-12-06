@@ -36,8 +36,10 @@ async function resolveOrigin(context: Context, origin: string | undefined): Prom
 
 // A write is only for the site that the current tab shows. A page of one site can ask the model to save
 // notes for a different site, and those notes would come back on each later visit of that site.
-async function resolveWriteOrigin(context: Context, origin: string | undefined): Promise<string> {
-  const requested = origin !== undefined ? siteMemoryOrigin(origin) : undefined;
+// The origin is not optional: a page can navigate to a different site just before the write, and then
+// the notes that the model made for one site would go to the other site.
+async function resolveWriteOrigin(context: Context, origin: string): Promise<string> {
+  const requested = siteMemoryOrigin(origin);
   const tab = await context.ensureTab();
   const url = tab.page.url();
   let current: string;
@@ -46,7 +48,7 @@ async function resolveWriteOrigin(context: Context, origin: string | undefined):
   } catch {
     throw new Error(`The current page (${url}) has no http or https origin, so there is no site to save notes for. Open a page of the site first.`);
   }
-  if (requested !== undefined && requested !== current)
+  if (requested !== current)
     throw new Error(`Notes can be saved only for the site of the current page (${current}), not for ${requested}. Nothing was written. Open a page of ${requested} first.`);
   return current;
 }
@@ -77,10 +79,10 @@ const memoryWrite = defineTool({
   schema: {
     name: 'browser_memory_write',
     title: 'Write site notes',
-    description: `Save notes about the site of the current page for later runs: facts that are costly to find again, for example the login flow, which control works, and known traps. Each origin has its own notes, as markdown text of at most ${maxSiteMemoryBytes} bytes. The notes go to the origin of the current page only, a write for a different origin is refused. Do not save passwords or other secrets. Two servers that write the notes of the same origin at the same time can lose one of the writes.`,
+    description: `Save notes about the site of the current page for later runs: facts that are costly to find again, for example the login flow, which control works, and known traps. Each origin has its own notes, as markdown text of at most ${maxSiteMemoryBytes} bytes. Give the origin of the site that the notes are about. It must be the origin of the current page, a write for a different origin is refused. Do not save passwords or other secrets. Two servers that write the notes of the same origin at the same time can lose one of the writes.`,
     inputSchema: z.object({
       text: z.string().describe('The notes, as markdown text. With mode "replace", an empty text removes the notes of the origin.'),
-      origin: z.string().optional().describe('Origin of the site, for example "https://example.com". It must be the origin of the current page, which is also the default. A different origin is an error.'),
+      origin: z.string().describe('Origin of the site that the notes are about, for example "https://example.com". It must be the origin of the current page. A different origin is an error, and nothing is written.'),
       mode: z.enum(['append', 'replace']).optional().describe('"append" (the default) adds the text after the notes that exist. "replace" writes the text in place of them.'),
     }),
     type: 'action',

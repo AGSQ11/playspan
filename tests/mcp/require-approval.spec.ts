@@ -717,7 +717,7 @@ test('pattern browser_* gates the tools for content, site notes and credentials,
   approve = false;
   const gated = [
     { name: 'browser_extract_content', arguments: {} },
-    { name: 'browser_memory_write', arguments: { text: '- A note' } },
+    { name: 'browser_memory_write', arguments: { origin: server.PREFIX, text: '- A note' } },
     { name: 'browser_totp_fill', arguments: { element: 'Code', target: 'e3', secret: 'TOTP_SEED' } },
     { name: 'browser_credentials_export', arguments: {} },
   ];
