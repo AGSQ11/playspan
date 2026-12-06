@@ -19,37 +19,53 @@ import { ManualPromise } from '@isomorphic/manualPromise';
 import type * as playwright from '../../..';
 import type { Tab } from './tab';
 
-// The page is settled when it had no DOM mutation and no pending request for this long.
+// After the waits of the fixed settle mode, the page is settled when it had no DOM mutation
+// and no pending request for this long.
 const kQuietWindow = 150;
+// How often the mutation counters of the page are read.
+const kPollInterval = 50;
 // The action does not wait longer than this for the observers to start.
 const kInstallTimeout = 100;
+// How many times an observer that did not start is started again.
+const kInstallAttempts = 3;
 // A response that does not replace the document within this time is a download or has no content.
 const kCommitTimeout = 1000;
-// The same caps as in the fixed settle mode.
-const kSettleTimeout = 5000;
+// The same limits as in the fixed settle mode.
+const kRequestsTimeout = 5000;
 const kLoadTimeout = 10000;
 
-type QuietState = {
-  lastMutation: number;
+// Lives in the page. The time is measured outside the page, because a page can replace its timers and clocks,
+// and a browser delays the timers of a page in the background.
+type MutationCounter = {
+  count: number;
   stop: () => void;
 };
 
-export async function waitForCompletionWithDomQuiet<R>(tab: Tab, callback: () => Promise<R>): Promise<R> {
+type FrameState = {
+  counter: Promise<playwright.JSHandle<MutationCounter> | undefined>;
+  // The value of the counter at the last poll.
+  count: number;
+};
+
+export async function waitForCompletionWithDomQuiet<R>(tab: Tab, callback: () => Promise<R>, waitForFixedCompletion: (callback: () => Promise<R>) => Promise<R>): Promise<R> {
   const page = tab.page;
-  // A quiet page never waits longer than the fixed settle time.
-  const quietMs = Math.min(tab.context.config.timeouts?.settle ?? 500, kQuietWindow);
-  const network = new NetworkTracker(page);
-  const dom = new DomWatcher(page, () => network.touch());
+  const settleMs = tab.context.config.timeouts?.settle ?? 500;
+  // The frames that the action did not add.
+  const knownFrames = new Set(page.frames());
+  const network = new NetworkTracker(page, knownFrames);
+  const dom = new DomWatcher(page);
   try {
     // Page scripts do not run while a dialog is open, so the wait for the observers is bounded.
     await Promise.race([dom.install(), sleep(kInstallTimeout)]);
-    const result = await callback();
-    await settle(page, dom, network, quietMs, true);
-    if (!page.isClosed() && (network.navigationRequested() || dom.replacedFrames().length)) {
-      await waitForNewDocuments(page, dom, network);
-      dom.reset();
-      await settle(page, dom, network, quietMs, false);
-    }
+    let startTime = 0;
+    // All the waits of the fixed mode come first, so that this mode never waits less than the fixed mode.
+    const result = await waitForFixedCompletion(async () => {
+      const result = await callback();
+      startTime = performance.now();
+      dom.startPolling();
+      return result;
+    });
+    await waitForQuiet(page, dom, network, knownFrames, startTime, settleMs);
     return result;
   } finally {
     network.dispose();
@@ -57,75 +73,80 @@ export async function waitForCompletionWithDomQuiet<R>(tab: Tab, callback: () =>
   }
 }
 
-async function settle(page: playwright.Page, dom: DomWatcher, network: NetworkTracker, quietMs: number, stopOnNavigation: boolean) {
-  const cap = new Cap(page, kSettleTimeout);
-  const stop: Promise<void>[] = stopOnNavigation ? [cap.promise, network.navigation()] : [cap.promise];
-  const navigated = () => stopOnNavigation && (network.navigationRequested() || !!dom.replacedFrames().length);
-  const startTime = performance.now();
+// Waits for the work that the fixed mode does not see: late DOM mutations, late requests and late navigations.
+async function waitForQuiet(page: playwright.Page, dom: DomWatcher, network: NetworkTracker, knownFrames: Set<playwright.Frame>, startTime: number, settleMs: number) {
+  const quietMs = Math.min(settleMs, kQuietWindow);
+  // The longest wait of the fixed mode: 10500ms with the default settle time.
+  const overallDeadline = startTime + settleMs + Math.max(kLoadTimeout, kRequestsTimeout + settleMs);
+  // The longest wait of the fixed mode without a navigation: 6000ms with the default settle time.
+  let deadline = Math.min(overallDeadline, startTime + settleMs + kRequestsTimeout + settleMs);
+  let retryAt = 0;
+
+  const closed = new ManualPromise<undefined>();
+  const closeListener = () => closed.resolve(undefined);
+  page.on('close', closeListener);
+  // Returns undefined when the page closes or when the time is over.
+  const waitFor = async <T>(promise: Promise<T>): Promise<T | undefined> => {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<undefined>(resolve => {
+      timer = setTimeout(() => resolve(undefined), Math.max(0, deadline - performance.now()));
+    });
+    try {
+      return await Promise.race([promise, closed, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   try {
-    while (!cap.reached() && !navigated()) {
-      await Promise.race([network.waitForIdle(), ...stop]);
-      if (cap.reached() || navigated())
+    while (!page.isClosed()) {
+      // A frame that the action added is not in this list: only its requests and its mutations are watched.
+      const navigatedFrames = new Set([...network.takeNavigatedFrames(), ...dom.takeReplacedFrames()].filter(frame => knownFrames.has(frame)));
+      if (navigatedFrames.size) {
+        deadline = overallDeadline;
+        await waitFor(waitForNewDocuments(network, [...navigatedFrames]));
+        dom.touch();
+        // The new document gets the same time to become quiet as a page without a navigation.
+        deadline = Math.min(overallDeadline, performance.now() + settleMs + kRequestsTimeout);
+        continue;
+      }
+
+      const now = performance.now();
+      if (now >= deadline)
         return;
-      const generation = network.generation();
-      // The quiet window starts after the action and after the last network activity.
-      const minWaitMs = Math.max(0, quietMs - (performance.now() - Math.max(startTime, network.lastActivity())));
-      await Promise.race([Promise.all([dom.waitForQuiet(quietMs, minWaitMs), sleep(minWaitMs)]), ...stop]);
-      if (network.generation() === generation && network.isIdle())
+      if (!network.isIdle()) {
+        await waitFor(Promise.race([network.waitForIdle(), network.navigation()]));
+        continue;
+      }
+      const quietAt = Math.max(dom.lastChange() + quietMs, network.lastActivity() + quietMs, retryAt);
+      if (now < quietAt) {
+        await waitFor(Promise.race([sleep(quietAt - now), network.navigation()]));
+        continue;
+      }
+      // The polls in the background can be one interval old, so read the counters now.
+      const changed = await waitFor(dom.poll());
+      if (changed === false && network.isIdle() && !network.hasNavigation() && performance.now() >= network.lastActivity() + quietMs)
         return;
+      retryAt = performance.now() + kPollInterval / 5;
     }
   } finally {
-    cap.dispose();
+    page.off('close', closeListener);
   }
 }
 
-async function waitForNewDocuments(page: playwright.Page, dom: DomWatcher, network: NetworkTracker) {
-  const cap = new Cap(page, kLoadTimeout);
-  const frames = new Set([page.mainFrame(), ...network.navigatedFrames(), ...dom.replacedFrames()]);
-  const loaded = async () => {
-    await network.waitForCommits();
-    await Promise.all([...frames].map(async frame => {
-      // The response to this call arrives after the client learned about the new document.
-      await frame.evaluate(() => {}).catch(() => {});
-      await frame.waitForLoadState('load', { timeout: kLoadTimeout }).catch(() => {});
-    }));
-  };
-  try {
-    await Promise.race([loaded(), cap.promise]);
-  } finally {
-    cap.dispose();
-  }
-}
-
-// Resolves after the timeout or when the page closes.
-class Cap {
-  readonly promise = new ManualPromise<void>();
-  private _page: playwright.Page;
-  private _timer: NodeJS.Timeout;
-  private _listener = () => this.promise.resolve();
-
-  constructor(page: playwright.Page, timeout: number) {
-    this._page = page;
-    this._timer = setTimeout(this._listener, timeout);
-    page.on('close', this._listener);
-    if (page.isClosed())
-      this.promise.resolve();
-  }
-
-  reached(): boolean {
-    return this.promise.isDone();
-  }
-
-  dispose() {
-    clearTimeout(this._timer);
-    this._page.off('close', this._listener);
-  }
+async function waitForNewDocuments(network: NetworkTracker, frames: playwright.Frame[]) {
+  await network.waitForCommits();
+  await Promise.all(frames.map(async frame => {
+    // The response to this call arrives after the client learned about the new document.
+    await frame.evaluate(() => {}).catch(() => {});
+    await frame.waitForLoadState('load', { timeout: kLoadTimeout }).catch(() => {});
+  }));
 }
 
 class NetworkTracker {
   private _page: playwright.Page;
+  private _knownFrames: Set<playwright.Frame>;
   private _inflight = 0;
-  private _generation = 0;
   private _lastActivity = 0;
   private _idle: ManualPromise<void> | undefined;
   private _navigation = new ManualPromise<void>();
@@ -136,8 +157,9 @@ class NetworkTracker {
   private _frameNavigatedListener = (frame: playwright.Frame) => this._onCommit(frame);
   private _downloadListener = () => [...this._commits.keys()].forEach(frame => this._onCommit(frame));
 
-  constructor(page: playwright.Page) {
+  constructor(page: playwright.Page, knownFrames: Set<playwright.Frame>) {
     this._page = page;
+    this._knownFrames = knownFrames;
     page.on('request', this._requestListener);
     page.on('framenavigated', this._frameNavigatedListener);
     page.on('download', this._downloadListener);
@@ -149,24 +171,25 @@ class NetworkTracker {
     this._page.off('download', this._downloadListener);
   }
 
-  navigationRequested(): boolean {
-    return this._navigation.isDone();
-  }
-
+  // Resolves when a frame that the action did not add starts a navigation.
   navigation(): Promise<void> {
     return this._navigation;
   }
 
-  navigatedFrames(): playwright.Frame[] {
-    return [...this._navigatedFrames];
+  hasNavigation(): boolean {
+    return !!this._navigatedFrames.size || !!this._commits.size;
+  }
+
+  takeNavigatedFrames(): playwright.Frame[] {
+    const frames = [...this._navigatedFrames];
+    this._navigatedFrames.clear();
+    if (this._navigation.isDone())
+      this._navigation = new ManualPromise<void>();
+    return frames;
   }
 
   async waitForCommits() {
     await Promise.all([...this._commits.values()].map(commit => commit.promise));
-  }
-
-  generation(): number {
-    return this._generation;
   }
 
   lastActivity(): number {
@@ -185,14 +208,9 @@ class NetworkTracker {
     return this._idle;
   }
 
-  touch() {
-    ++this._generation;
-    this._lastActivity = performance.now();
-  }
-
   private _onRequest(request: playwright.Request) {
-    this.touch();
-    if (request.isNavigationRequest()) {
+    this._lastActivity = performance.now();
+    if (this._isNavigationOfKnownFrame(request)) {
       // The wait for the new document covers this request. A download never finishes it.
       this._onNavigationRequest(request);
       return;
@@ -202,7 +220,7 @@ class NetworkTracker {
     const done = waitForBody ? request.response().then(r => r?.finished()) : request.response();
     void done.catch(() => {}).then(() => {
       --this._inflight;
-      this.touch();
+      this._lastActivity = performance.now();
       if (!this._inflight && this._idle) {
         this._idle.resolve();
         this._idle = undefined;
@@ -210,11 +228,20 @@ class NetworkTracker {
     });
   }
 
+  private _isNavigationOfKnownFrame(request: playwright.Request): boolean {
+    if (!request.isNavigationRequest())
+      return false;
+    try {
+      return this._knownFrames.has(request.frame());
+    } catch {
+      return false;
+    }
+  }
+
   private _onNavigationRequest(request: playwright.Request) {
     const frame = request.frame();
     this._navigatedFrames.add(frame);
-    if (!this._navigation.isDone())
-      this._navigation.resolve();
+    this._navigation.resolve();
     // A redirect continues the navigation with a new request.
     const promise = this._commits.get(frame)?.promise ?? new ManualPromise<void>();
     this._commits.set(frame, { request, promise });
@@ -231,26 +258,38 @@ class NetworkTracker {
     if (!commit)
       return;
     this._commits.delete(frame);
-    this.touch();
+    this._lastActivity = performance.now();
     commit.promise.resolve();
   }
 }
 
 class DomWatcher {
   private _page: playwright.Page;
-  private _onDocumentReplaced: () => void;
-  private _states = new Map<playwright.Frame, Promise<playwright.JSHandle<QuietState> | undefined>>();
+  private _states = new Map<playwright.Frame, FrameState>();
+  private _installAttempts = new Map<playwright.Frame, number>();
   private _replacedFrames = new Set<playwright.Frame>();
+  private _lastChange = 0;
+  private _lastPoll: Promise<unknown> = Promise.resolve();
   private _disposed = false;
 
-  constructor(page: playwright.Page, onDocumentReplaced: () => void) {
+  constructor(page: playwright.Page) {
     this._page = page;
-    this._onDocumentReplaced = onDocumentReplaced;
+  }
+
+  // The time when a poll last saw a change. The change itself is not later than this.
+  lastChange(): number {
+    return this._lastChange;
+  }
+
+  touch() {
+    this._lastChange = performance.now();
   }
 
   // The frames where an observed document went away, most likely because of a navigation.
-  replacedFrames(): playwright.Frame[] {
-    return [...this._replacedFrames];
+  takeReplacedFrames(): playwright.Frame[] {
+    const frames = [...this._replacedFrames];
+    this._replacedFrames.clear();
+    return frames;
   }
 
   // Starts a mutation observer in each frame that does not have one yet.
@@ -258,60 +297,96 @@ class DomWatcher {
     for (const frame of this._page.frames()) {
       if (this._states.has(frame))
         continue;
-      this._states.set(frame, frame.evaluateHandle(startObserver).then(handle => {
+      const attempts = this._installAttempts.get(frame) ?? 0;
+      if (attempts >= kInstallAttempts)
+        continue;
+      this._installAttempts.set(frame, attempts + 1);
+      const counter = frame.evaluateHandle(startObserver).then(handle => {
         if (!this._disposed)
           return handle;
-        disposeState(handle);
-      }, () => undefined));
+        disposeCounter(handle);
+      }, () => undefined);
+      this._states.set(frame, { counter, count: 0 });
     }
-    await Promise.all(this._states.values());
+    await Promise.all([...this._states.values()].map(state => state.counter));
   }
 
-  async waitForQuiet(quietMs: number, minWaitMs: number) {
+  startPolling() {
+    this.touch();
+    const run = async () => {
+      while (!this._disposed && !this._page.isClosed()) {
+        await this.poll();
+        await sleep(kPollInterval);
+      }
+    };
+    void run().catch(() => {});
+  }
+
+  // Reads the mutation counters. Returns true when a document changed after the poll before this one.
+  poll(): Promise<boolean> {
+    // One poll at a time.
+    const result = this._lastPoll.then(() => this._poll()).catch(() => false);
+    this._lastPoll = result;
+    return result;
+  }
+
+  private async _poll(): Promise<boolean> {
+    if (this._disposed || this._page.isClosed())
+      return false;
     await this.install();
-    await Promise.all([...this._states].map(async ([frame, statePromise]) => {
-      const state = await statePromise;
-      if (!state)
+    let changed = false;
+    await Promise.all([...this._states].map(async ([frame, state]) => {
+      const counter = await state.counter;
+      if (this._states.get(frame) !== state)
         return;
-      try {
-        await state.evaluate(waitForQuietInPage, { quietMs, minWaitMs });
-      } catch {
-        if (this._states.get(frame) !== statePromise || frame.isDetached() || this._page.isClosed())
-          return;
-        // Observe the new document of this frame in the next round.
+      if (!counter) {
+        // The observer did not start. The next poll starts it again.
         this._states.delete(frame);
+        return;
+      }
+      this._installAttempts.delete(frame);
+      try {
+        const count = await counter.evaluate(counter => counter.count);
+        changed = changed || count !== state.count;
+        state.count = count;
+      } catch {
+        if (this._states.get(frame) !== state)
+          return;
+        this._states.delete(frame);
+        counter.dispose().catch(() => {});
+        if (frame.isDetached() || this._page.isClosed())
+          return;
+        // The document of this frame went away. The next poll observes the new document.
         this._replacedFrames.add(frame);
-        this._onDocumentReplaced();
+        changed = true;
       }
     }));
-  }
-
-  reset() {
-    for (const statePromise of this._states.values())
-      void statePromise.then(disposeState);
-    this._states.clear();
-    this._replacedFrames.clear();
+    if (changed)
+      this.touch();
+    return changed;
   }
 
   dispose() {
     this._disposed = true;
-    this.reset();
+    for (const state of this._states.values())
+      void state.counter.then(disposeCounter);
+    this._states.clear();
   }
 }
 
-function disposeState(state: playwright.JSHandle<QuietState> | undefined) {
-  if (!state)
+function disposeCounter(counter: playwright.JSHandle<MutationCounter> | undefined) {
+  if (!counter)
     return;
-  void state.evaluate(state => state.stop()).catch(() => {}).then(() => state.dispose()).catch(() => {});
+  void counter.evaluate(counter => counter.stop()).catch(() => {}).then(() => counter.dispose()).catch(() => {});
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise(f => setTimeout(f, ms));
 }
 
-// Runs in the page.
-function startObserver(): QuietState {
-  const state: QuietState = { lastMutation: performance.now(), stop: () => observer.disconnect() };
+// Runs in the page. It does not use the timers and the clocks of the page.
+function startObserver(): MutationCounter {
+  const counter: MutationCounter = { count: 0, stop: () => observer.disconnect() };
   const options = { subtree: true, childList: true, attributes: true, characterData: true };
   // Mutations inside a shadow tree are not reported to an observer of the document.
   const observeShadowRoots = (node: Node) => {
@@ -328,7 +403,7 @@ function startObserver(): QuietState {
     }
   };
   const observer = new MutationObserver(records => {
-    state.lastMutation = performance.now();
+    ++counter.count;
     for (const record of records) {
       for (const node of record.addedNodes)
         observeShadowRoots(node);
@@ -336,21 +411,5 @@ function startObserver(): QuietState {
   });
   observer.observe(document, options);
   observeShadowRoots(document);
-  return state;
-}
-
-// Runs in the page, so that the quiet window and the timers of the page use the same clock.
-function waitForQuietInPage(state: QuietState, { quietMs, minWaitMs }: { quietMs: number, minWaitMs: number }): Promise<void> {
-  return new Promise(resolve => {
-    const startTime = performance.now();
-    const check = () => {
-      const now = performance.now();
-      const remaining = Math.max(startTime + minWaitMs, state.lastMutation + quietMs) - now;
-      if (remaining <= 0)
-        resolve();
-      else
-        setTimeout(check, remaining);
-    };
-    check();
-  });
+  return counter;
 }

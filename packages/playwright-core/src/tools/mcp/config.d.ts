@@ -297,9 +297,18 @@ export type Config = {
 
   /**
    * How to decide that the work triggered by an action has settled. Can be "fixed" or "dom". Defaults to "fixed".
-   * With "fixed", each action waits for `timeouts.settle`, then for the requests it triggered, then for `timeouts.settle` again.
-   * With "dom", each action waits until the page had no DOM mutation and no pending request for 150ms, for 5000ms at most.
-   * A page that does nothing responds after 150ms, or after `timeouts.settle` if that is shorter.
+   * With "fixed", each action waits for `timeouts.settle`. Then, if the action started a navigation, it waits for the `load` event
+   * of the page, for 10000ms at most. If not, it waits for the requests that the action started, for 5000ms at most, and only when
+   * there were such requests, it waits for `timeouts.settle` again.
+   * With "dom", each action does the waits of "fixed" first, so it never waits less than with "fixed". Then it continues to wait
+   * until the page had no DOM mutation and no pending request for 150ms, or for `timeouts.settle` if that is shorter. This covers
+   * work that starts late or takes long. The total wait is never longer than the longest wait of "fixed": with the default
+   * `timeouts.settle`, 6000ms when there is no navigation and 10500ms when there is one.
+   * DOM mutations are counted by a `MutationObserver` in the main world of each frame, cross-origin iframes included. A page that
+   * wraps `MutationObserver` can see this observer. Closed shadow roots are not observed. The counters are read from outside the page,
+   * so the timers and the clocks of the page are not used.
+   * On a page that does nothing, "dom" adds one script evaluation in each frame before the action and one every 50ms during the wait.
+   * This is a few tens of milliseconds for each action at most.
    */
   settleMode?: 'fixed' | 'dom';
 
