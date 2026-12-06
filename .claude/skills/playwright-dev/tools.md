@@ -108,7 +108,8 @@ export type ToolCapability =
   'storage' |
   'testing' |
   'vision' |
-  'devtools';        // Add yours here
+  'devtools' |
+  'auth';            // Add yours here
 ```
 
 **Capability filtering rules:**
@@ -436,7 +437,7 @@ packages/playwright-core/src/tools/
 │   ├── browserBackend.ts     # Browser backend
 │   ├── context.ts            # Browser context management
 │   ├── tab.ts                # Tab management
-│   ├── response.ts           # Response class, parseResponse()
+│   ├── response.ts           # Response class, parseResponse(), --max-response-size
 │   ├── common.ts             # close, resize
 │   ├── navigate.ts           # navigate, goBack, goForward, reload
 │   ├── snapshot.ts           # page snapshot
@@ -462,6 +463,22 @@ packages/playwright-core/src/tools/
 │   ├── runCode.ts            # run Playwright code
 │   ├── devtools.ts           # DevTools integration
 │   ├── config.ts             # config tool
+│   ├── askHuman.ts           # browser_ask_human
+│   ├── approval.ts           # --require-approval check and approval request
+│   ├── captcha.ts            # CAPTCHA detection and hand-off note
+│   ├── credentials.ts        # browser_credentials_* (auth capability)
+│   ├── totp.ts               # browser_totp_fill (auth capability)
+│   ├── extract.ts            # browser_extract_content
+│   ├── memory.ts             # browser_memory_read, browser_memory_write (--memory-dir)
+│   ├── siteMemory.ts         # site notes files of --memory-dir
+│   ├── saveTrace.ts          # --save-trace
+│   ├── cursor.ts             # --show-cursor
+│   ├── snapshotDiff.ts       # --snapshot-mode=incremental
+│   ├── staleRefs.ts          # --recover-stale-refs
+│   ├── domSettle.ts          # --settle-mode=dom
+│   ├── untrusted.ts          # --mark-untrusted
+│   ├── screenshotLabels.ts   # labels option of browser_take_screenshot
+│   ├── elicitation.ts        # requests from a tool to the user through the MCP client
 │   └── utils.ts              # shared utilities
 ├── mcp/                      # MCP server
 │   ├── config.d.ts           # Config type, ToolCapability type
