@@ -27,13 +27,17 @@ const tracingStart = defineTool({
   schema: {
     name: 'browser_start_tracing',
     title: 'Start tracing',
-    description: 'Start trace recording',
+    description: 'Start trace recording. Returns an error when the "auth" capability is on, because the trace would hold the private keys of the passkeys.',
     inputSchema: z.object({}),
     type: 'readOnly',
   },
 
   handle: async (context, params, response) => {
     throwIfTraceIsSaved(context);
+    // The trace records the calls of the passkey tools with their data, and that data has the private keys.
+    // The command line client has no passkey commands, so it can record.
+    if (context.config.capabilities?.includes('auth') && !context.config.skillMode)
+      throw new Error('A trace cannot be recorded with the "auth" capability: the trace would hold the private keys of the passkeys in plain form. To record a trace, start the server without "auth" in --caps.');
     const traces = await context.startTracing();
     response.addTextResult(`Trace recording started`);
     await addTraceLinks(context, response, traces, 'Action log');

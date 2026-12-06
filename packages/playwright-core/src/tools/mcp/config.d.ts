@@ -194,8 +194,9 @@ export type Config = {
    * The trace holds typed text and network data in plain form. This includes the values of `secrets`,
    * which the tool responses hide. Keep the trace as safe as the secrets.
    *
-   * Not supported with the `auth` capability: the trace would hold the private keys of the passkeys
-   * in plain form, so the server does not start with the two together.
+   * Not supported with the `auth` capability: a trace would hold the private keys of the passkeys
+   * in plain form. The server does not start with `saveTrace` and `auth` together. For the same
+   * reason `browser_start_tracing` returns an error when the `auth` capability is on.
    *
    * `browser_close` returns the path of the trace. When the user closes the browser, the browser
    * crashes, the idle timeout closes the browser or the server exits, the path is printed on stderr
