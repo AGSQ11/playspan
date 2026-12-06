@@ -89,6 +89,11 @@ export const browserTools: Tool<any>[] = [
   ...webstorage,
 ];
 
+// The names of all tools that an MCP server can have, with each capability and each option on.
+export function mcpToolNames(): string[] {
+  return [...browserTools, ...memory].filter(tool => !tool.skillOnly).map(tool => tool.schema.name);
+}
+
 export function filteredTools(config: Pick<ContextConfig, 'capabilities' | 'memoryDir'>) {
   // The site memory tools exist only when there is a memory directory.
   const tools = config.memoryDir ? [...browserTools, ...memory] : browserTools;

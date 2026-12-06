@@ -15,7 +15,7 @@
  */
 
 import { resolveConfig } from './config';
-import { browserTools, filteredTools } from '../backend/tools';
+import { filteredTools, mcpToolNames } from '../backend/tools';
 import { requireApprovalWarning, validateRequireApproval } from '../backend/approval';
 import { createBrowserWithInfo } from './browserFactory';
 import { BrowserBackend } from '../backend/browserBackend';
@@ -30,7 +30,7 @@ import type { Config } from './config.d';
 export async function createConnection(userConfig: Config = {}, contextGetter?: () => Promise<BrowserContext>): Promise<Server> {
   const config = await resolveConfig(userConfig);
   const tools = filteredTools(config);
-  validateRequireApproval(config.requireApproval, browserTools.filter(tool => !tool.skillOnly).map(tool => tool.schema.name));
+  validateRequireApproval(config.requireApproval, mcpToolNames());
   const approvalWarning = requireApprovalWarning(config.requireApproval, tools.map(tool => tool.schema));
   if (approvalWarning) {
     // eslint-disable-next-line no-console

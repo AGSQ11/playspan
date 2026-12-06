@@ -737,3 +737,16 @@ test('pattern browser_* gates the tools for content, site notes and credentials,
   });
   expect(requests).toEqual([expect.stringContaining('This question comes from the AI agent')]);
 });
+
+test('a site memory tool can be in the list of --require-approval', async ({ startClient }, testInfo) => {
+  const memoryDir = testInfo.outputPath('memory');
+  const { client } = await startClient({
+    args: ['--require-approval=browser_memory_write', `--memory-dir=${memoryDir}`],
+    elicitation: () => ({ action: 'decline' }),
+  });
+  expect(await client.callTool({
+    name: 'browser_memory_write',
+    arguments: { origin: 'https://example.com', text: '- A note' },
+  })).toHaveTextResponse(`### Error\nTool "browser_memory_write" was not run. It requires approval from the user (--require-approval), and the user declined the request.`);
+  expect(await fs.promises.readdir(memoryDir).catch(() => [])).toEqual([]);
+});
