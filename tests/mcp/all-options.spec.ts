@@ -34,7 +34,8 @@ test('a session with all the new options of the server completes without an erro
       `--memory-dir=${memoryDir}`,
       '--save-trace',
       '--show-cursor',
-      '--caps=auth,vision,network,storage,testing,devtools,pdf,config',
+      // No "auth" capability: the server does not start with it and --save-trace together.
+      '--caps=vision,network,storage,testing,devtools,pdf,config',
       `--secrets=${secretsFile}`,
       `--output-dir=${outputDir}`,
     ],

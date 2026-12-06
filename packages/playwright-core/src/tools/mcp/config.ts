@@ -216,6 +216,9 @@ function validateSaveTrace(config: MergedConfig) {
   // The remote browser writes the trace files into its own directory.
   if (config.browser.remoteEndpoint)
     throw new Error('--save-trace is not supported with a remote browser endpoint.');
+  // The trace records the calls of the passkey tools with their data, and that data has the private keys.
+  if (config.capabilities?.includes('auth'))
+    throw new Error('--save-trace is not supported with the "auth" capability: the trace would hold the private keys of the passkeys in plain form. Remove --save-trace, or remove "auth" from --caps.');
 }
 
 function validateCursorDuration(config: MergedConfig) {

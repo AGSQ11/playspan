@@ -16,7 +16,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { execFileSync, spawn } from 'child_process';
+import { execFileSync, spawn, spawnSync } from 'child_process';
 
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -315,6 +315,20 @@ test('--save-trace is not supported with --shared-browser-context', async () => 
 
 test('--save-trace is not supported with a remote browser endpoint', async () => {
   await expect(resolveCLIConfigForMCP({ saveTrace: true, endpoint: 'ws://localhost:1234' }, {})).rejects.toThrow('--save-trace is not supported with a remote browser endpoint.');
+});
+
+test('--save-trace is not supported with the auth capability', async () => {
+  // The trace would have the private keys of the passkeys.
+  const message = '--save-trace is not supported with the "auth" capability: the trace would hold the private keys of the passkeys in plain form. Remove --save-trace, or remove "auth" from --caps.';
+  await expect(resolveCLIConfigForMCP({ saveTrace: true, caps: ['auth'] }, {})).rejects.toThrow(message);
+  await expect(resolveCLIConfigForMCP({ caps: ['vision', 'auth'] }, { PLAYWRIGHT_MCP_SAVE_TRACE: 'true' })).rejects.toThrow(message);
+  expect((await resolveCLIConfigForMCP({ saveTrace: true, caps: ['vision'] }, {})).saveTrace).toBe(true);
+  expect((await resolveCLIConfigForMCP({ caps: ['auth'] }, {})).capabilities).toContain('auth');
+});
+
+test('--save-trace with --caps=auth stops the server at startup', async () => {
+  const stderr = spawnSync(process.execPath, [...mcpServerPath, '--save-trace', '--caps=auth', '--headless'], { encoding: 'utf-8', input: '', timeout: 30000 }).stderr;
+  expect(stderr).toContain('--save-trace is not supported with the "auth" capability');
 });
 
 test('--save-trace saves the trace with --max-response-size', async ({ startClient, server }, testInfo) => {
