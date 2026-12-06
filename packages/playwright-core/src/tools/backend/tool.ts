@@ -19,6 +19,7 @@ import type { Context } from './context';
 import type * as playwright from '../../..';
 import type { Tab } from './tab';
 import type { Response } from './response';
+import type { ClientRequests } from '../utils/mcp/server';
 
 export type { CallToolResult, CallToolRequest } from '@modelcontextprotocol/sdk/types.js';
 
@@ -30,7 +31,7 @@ type ToolSchema<Input extends z.Schema> = {
   type: 'input' | 'assertion' | 'action' | 'readOnly';
 };
 
-export type ToolCapability = 'config' | 'core' | 'core-navigation' | 'core-tabs' | 'core-input' | 'core-install' | 'network' | 'pdf' | 'storage' | 'testing' | 'vision' | 'devtools';
+export type ToolCapability = 'config' | 'core' | 'core-navigation' | 'core-tabs' | 'core-input' | 'core-install' | 'network' | 'pdf' | 'storage' | 'testing' | 'vision' | 'devtools' | 'auth';
 
 export type FileUploadModalState = {
   type: 'fileChooser';
@@ -52,7 +53,7 @@ export type Tool<Input extends z.Schema = z.Schema> = {
   capability: ToolCapability;
   skillOnly?: boolean;
   schema: ToolSchema<Input>;
-  handle: (context: Context, params: z.output<Input>, response: Response, signal?: AbortSignal) => Promise<void>;
+  handle: (context: Context, params: z.output<Input>, response: Response, signal?: AbortSignal, client?: ClientRequests) => Promise<void>;
 };
 
 export function defineTool<Input extends z.Schema>(tool: Tool<Input>): Tool<Input> {
@@ -72,6 +73,7 @@ export function defineTabTool<Input extends z.Schema>(tool: TabTool<Input>): Too
     ...tool,
     handle: async (context, params, response, signal) => {
       const tab = await context.ensureTab();
+      await context.cursor?.prepare(tool.schema.name);
       const modalStates = tab.modalStates();
       if (tool.clearsModalState && !modalStates.some(state => state.type === tool.clearsModalState)) {
         response.addError(context.config.skillMode
@@ -79,7 +81,7 @@ export function defineTabTool<Input extends z.Schema>(tool: TabTool<Input>): Too
           : `Error: The tool "${tool.schema.name}" can only be used when there is related modal state present.`);
       } else if (!tool.clearsModalState && modalStates.length) {
         response.addError(context.config.skillMode
-          ? modalStates.map(state => `${response.commandName ?? 'This command'} is blocked by an open ${state.description}; run ${state.clearedBy.skill} first.`).join('\n')
+          ? response.markUntrusted(modalStates.map(state => `${response.commandName ?? 'This command'} is blocked by an open ${state.description}; run ${state.clearedBy.skill} first.`).join('\n'))
           : `Error: Tool "${tool.schema.name}" does not handle the modal state.`);
       } else {
         return tool.handle(tab, params, response, signal);

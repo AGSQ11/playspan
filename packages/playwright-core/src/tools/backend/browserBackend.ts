@@ -21,6 +21,8 @@ import debug from 'debug';
 import { Context } from './context';
 import { Response } from './response';
 import { SessionLog } from './sessionLog';
+import { askHumanToolName } from './askHuman';
+import { requestApproval, requiresApproval } from './approval';
 import type { ContextConfig } from './context';
 import type { IdleTimer } from './idleTimer';
 import type * as playwright from '../../..';
@@ -86,7 +88,7 @@ export class BrowserBackend extends EventEmitter<{ disconnected: [], dynamictool
     await this._disposeCallback?.().catch(e => debug('pw:tools:error')(e));
   }
 
-  async callTool(name: string, rawArguments: mcpServer.CallToolRequest['params']['arguments'] & { _meta?: Record<string, any> } = {}, signal?: AbortSignal): Promise<mcpServer.CallToolResult> {
+  async callTool(name: string, rawArguments: mcpServer.CallToolRequest['params']['arguments'] & { _meta?: Record<string, any> } = {}, signal?: AbortSignal, client?: mcpServer.ClientRequests): Promise<mcpServer.CallToolResult> {
     this._idleTimer?.poke();
     const json = !!rawArguments._meta?.json;
     const formatError = (message: string): mcpServer.CallToolResult => ({
@@ -112,7 +114,7 @@ export class BrowserBackend extends EventEmitter<{ disconnected: [], dynamictool
         }
         throw error;
       }
-      handle = (params, response) => tool.handle(context, params, response, signal);
+      handle = (params, response) => tool.handle(context, params, response, signal, client);
     } else {
       const webmcpTool = context.currentWebMCPTools().find(tool => tool.schema.name === name);
       if (!webmcpTool)
@@ -125,18 +127,32 @@ export class BrowserBackend extends EventEmitter<{ disconnected: [], dynamictool
 
     const cwd = rawArguments._meta?.cwd;
     const raw = !!rawArguments._meta?.raw;
-    const response = new Response(context, name, parsedArguments, { relativeTo: cwd, raw, json, commandName });
+    const response = new Response(context, name, parsedArguments, { relativeTo: cwd, raw, json, commandName, canAskHuman: !!client?.elicit });
+
+    // The approval gate. Each tool call passes through here, so no tool can skip it.
+    // The ask tool is the way to reach the user, a gate on it only asks the user twice.
+    if (name !== askHumanToolName && requiresApproval(context.config.requireApproval, name, parsedArguments)) {
+      const refusal = await requestApproval(context, { toolName: name, toolArgs: parsedArguments, hasElementTargets: !!tool }, client, signal);
+      // The check of the target can match a stale ref again. The tool makes its own note when it runs.
+      context.takeRecoveredRefNotes();
+      if (refusal) {
+        const refusalResult = formatError(refusal.fromPage ? response.markUntrusted(refusal.message) : refusal.message);
+        this._sessionLog?.logResponse(name, parsedArguments, refusalResult);
+        return refusalResult;
+      }
+    }
+
     let responseObject: mcpServer.CallToolResult & { isClose?: boolean };
     try {
       await handle(parsedArguments, response);
       for (const reason of context.drainPendingUnhandledRejections())
-        response.addError(formatRejectionReason(reason));
+        response.addError(response.markUntrusted(formatRejectionReason(reason)));
       responseObject = await response.serialize();
       this._sessionLog?.logResponse(name, parsedArguments, responseObject);
     } catch (error: any) {
       const message = context.config.skillMode && error instanceof Error ? error.message : String(error);
-      const messages = [message, ...context.drainPendingUnhandledRejections().filter(reason => reason !== error).map(formatRejectionReason)];
-      responseObject = formatError(messages.join('\n\n'));
+      const messages = [message, ...context.takeRecoveredRefNotes(), ...context.drainPendingUnhandledRejections().filter(reason => reason !== error).map(formatRejectionReason)];
+      responseObject = await response.serializeError(messages.join('\n\n'));
     }
     if (this._disconnected || responseObject.isClose) {
       delete responseObject.isClose;

@@ -120,7 +120,7 @@ const find = defineTabTool({
     const header = matchesToRender.length < totalMatches
       ? `Found ${totalMatches} ${matchWord} for ${query} (showing first ${matchesToRender.length}):`
       : `Found ${totalMatches} ${matchWord} for ${query}:`;
-    await response.addResult('Find results', `${header}\n\n${snippets.join('\n\n----\n\n')}`, { prefix: 'find', ext: 'md', suggestedFilename: params.filename });
+    await response.addResult('Find results', `${header}\n\n${snippets.join('\n\n----\n\n')}`, { prefix: 'find', ext: 'md', suggestedFilename: params.filename }, { untrusted: true });
   },
 });
 

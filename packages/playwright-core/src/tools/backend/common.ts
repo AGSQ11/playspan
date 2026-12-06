@@ -17,6 +17,7 @@
 import * as z from 'zod';
 import { defineTabTool, defineTool } from './tool';
 import { renderTabsMarkdown } from './response';
+import { addTraceLinks } from './tracing';
 
 const close = defineTool({
   capability: 'core',
@@ -34,6 +35,9 @@ const close = defineTool({
       throw new Error('The browser context is shared between clients and cannot be closed.');
     const result = renderTabsMarkdown([]);
     response.addTextResult(result.join('\n'));
+    const traces = await context.traceSaver?.save();
+    if (traces?.length)
+      await addTraceLinks(context, response, traces, 'Trace');
     response.addCode(`await browser.close();`);
     response.setClose();
   },

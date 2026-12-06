@@ -27,12 +27,17 @@ const tracingStart = defineTool({
   schema: {
     name: 'browser_start_tracing',
     title: 'Start tracing',
-    description: 'Start trace recording',
+    description: 'Start trace recording. Returns an error when the "auth" capability is on, because the trace would hold the private keys of the passkeys.',
     inputSchema: z.object({}),
     type: 'readOnly',
   },
 
   handle: async (context, params, response) => {
+    throwIfTraceIsSaved(context);
+    // The trace records the calls of the passkey tools with their data, and that data has the private keys.
+    // The command line client has no passkey commands, so it can record.
+    if (context.config.capabilities?.includes('auth') && !context.config.skillMode)
+      throw new Error('A trace cannot be recorded with the "auth" capability: the trace would hold the private keys of the passkeys in plain form. To record a trace, start the server without "auth" in --caps.');
     const traces = await context.startTracing();
     response.addTextResult(`Trace recording started`);
     await addTraceLinks(context, response, traces, 'Action log');
@@ -51,6 +56,7 @@ const tracingStop = defineTool({
   },
 
   handle: async (context, params, response) => {
+    throwIfTraceIsSaved(context);
     const traces = await context.stopTracing();
     if (!traces)
       throw new Error('Tracing is not started');
@@ -59,7 +65,12 @@ const tracingStop = defineTool({
   },
 });
 
-async function addTraceLinks(context: Context, response: Response, traces: TraceInfo[], traceTitle: string) {
+function throwIfTraceIsSaved(context: Context) {
+  if (context.traceSaver)
+    throw new Error('The --save-trace option records the trace of the whole session and saves it when the browser closes. The trace cannot be started or stopped.');
+}
+
+export async function addTraceLinks(context: Context, response: Response, traces: TraceInfo[], traceTitle: string) {
   const tracesDir = await context.outputFile({ prefix: '', suggestedFilename: `traces`, ext: '' }, { origin: 'code' });
   for (const trace of traces) {
     const suffix = trace.isolatedContext ? ` (isolatedContext: ${trace.isolatedContext})` : '';

@@ -26,6 +26,7 @@ import { inheritAndCleanEnv } from '../config/utils';
 
 import type { Config } from '../../packages/playwright-core/src/tools/mcp/config.d';
 import { ListRootsRequestSchema, PingRequestSchema } from 'playwright-core/lib/utilsBundle';
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
 const test = baseTest.extend<{ serverEndpoint: (options?: { args?: string[], noPort?: boolean, env?: Record<string, string> }) => Promise<{ url: URL, stderr: () => string }> }>({
   serverEndpoint: async ({ mcpHeadless }, use, testInfo) => {
@@ -658,6 +659,25 @@ test('client should receive list roots request', async ({ serverEndpoint, server
     arguments: { url: server.HELLO_WORLD },
   });
   await expect.poll(() => requests).toEqual([{ method: 'roots/list' }]);
+});
+
+test('client should receive elicitation request during a tool call', async ({ serverEndpoint }) => {
+  const { url } = await serverEndpoint();
+  const transport = new StreamableHTTPClientTransport(url);
+  const client = new Client({ name: 'test', version: '1.0.0' }, { capabilities: { elicitation: {} } });
+  const messages: string[] = [];
+  client.setRequestHandler(ElicitRequestSchema, async request => {
+    messages.push(request.params.message);
+    return { action: 'accept', content: { answer: 'Yes' } };
+  });
+  await client.connect(transport);
+  expect(await client.callTool({
+    name: 'browser_ask_human',
+    arguments: { question: 'Continue?' },
+  })).toHaveResponse({
+    result: 'The user answered: Yes',
+  });
+  expect(messages).toEqual([expect.stringMatching(/\n\nContinue\?$/)]);
 });
 
 test('should close session when heartbeat ping is not answered', async ({ serverEndpoint, server }) => {

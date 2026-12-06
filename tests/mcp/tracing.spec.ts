@@ -123,3 +123,26 @@ test('browser_stop_tracing without start returns error', async ({ startClient })
     error: expect.stringContaining('Tracing is not started'),
   });
 });
+
+test('browser_start_tracing returns an error with the auth capability', async ({ startClient }, testInfo) => {
+  const outputDir = testInfo.outputPath('output');
+  // The trace would have the private keys of the passkeys.
+  for (const caps of ['auth,devtools', 'tracing,auth']) {
+    const { client } = await startClient({ args: [`--output-dir=${outputDir}`, `--caps=${caps}`] });
+    expect(await client.callTool({
+      name: 'browser_start_tracing',
+    }), caps).toHaveResponse({
+      error: expect.stringContaining('A trace cannot be recorded with the "auth" capability: the trace would hold the private keys of the passkeys in plain form. To record a trace, start the server without "auth" in --caps.'),
+      isError: true,
+    });
+    await client.callTool({ name: 'browser_credentials_create', arguments: { rpId: 'example.com' } });
+    expect(await client.callTool({
+      name: 'browser_stop_tracing',
+    }), caps).toHaveResponse({
+      error: expect.stringContaining('Tracing is not started'),
+      isError: true,
+    });
+    await client.close();
+  }
+  expect(fs.existsSync(path.join(outputDir, 'traces'))).toBe(false);
+});

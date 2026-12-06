@@ -97,6 +97,8 @@ test('ini config sets server and network options', {
       server.host = localhost
       network.allowedOrigins = https://example.com
       redactUrlParams = token
+      requireApproval[] = browser_click
+      requireApproval[] = browser_cookie_*
     `,
   });
 
@@ -106,6 +108,7 @@ test('ini config sets server and network options', {
   expect(config.server.host).toBe('localhost');
   expect(config.network.allowedOrigins).toEqual(['https://example.com']);
   expect(config.redactUrlParams).toEqual(['token']);
+  expect(config.requireApproval).toEqual(['browser_click', 'browser_cookie_*']);
 });
 
 test('ini config boolean values', async ({ startClient }) => {

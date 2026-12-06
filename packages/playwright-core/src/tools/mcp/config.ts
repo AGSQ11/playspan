@@ -19,7 +19,7 @@ import path from 'path';
 import os from 'os';
 
 import dotenv from 'dotenv';
-import { isSystemDirectory } from '@utils/fileUtils';
+import { isPathInside, isSystemDirectory } from '@utils/fileUtils';
 import { proxySettingsFromString } from '@utils/network';
 import { playwright } from '../../inprocess';
 import { configFromIniFile } from './configIni';
@@ -63,6 +63,9 @@ export type CLIOptions = {
   isolated?: boolean;
   idleTimeout?: number;
   imageResponses?: 'allow' | 'omit' | 'only';
+  markUntrusted?: boolean;
+  maxResponseSize?: number;
+  memoryDir?: string;
   mobile?: boolean;
   sandbox?: boolean;
   outputDir?: string;
@@ -71,19 +74,24 @@ export type CLIOptions = {
   profileDirName?: string;
   proxyBypass?: string;
   proxyServer?: string;
+  recoverStaleRefs?: boolean;
   redactUrlParams?: string[];
   remoteHeader?: Record<string, string>;
+  requireApproval?: string[];
   saveSession?: boolean;
+  saveTrace?: boolean;
   secrets?: Record<string, string>;
   sharedBrowserContext?: boolean;
+  showCursor?: boolean;
   snapshotBoxes?: boolean;
-  snapshotMode?: 'full' | 'none';
+  snapshotMode?: 'full' | 'incremental' | 'none';
   storageState?: string;
   tabGroup?: boolean;
   sessionName?: string;
   resumeSession?: boolean;
   sessionColor?: string;
   background?: boolean;
+  settleMode?: 'fixed' | 'dom';
   testIdAttribute?: string;
   timeoutAction?: number;
   timeoutNavigation?: number;
@@ -133,6 +141,7 @@ export type FullConfig = MergedConfig & {
 export async function resolveConfig(config: Config): Promise<FullConfig> {
   const merged = withExtensionURL(mergeConfig(defaultConfig, config));
   const browser = await validateBrowserConfig(merged.browser);
+  validateStartupConfig(merged, false);
   return { ...merged, browser };
 }
 
@@ -151,9 +160,18 @@ export async function resolveCLIConfigForMCP(cliOptions: CLIOptions, env?: NodeJ
   if (browser.launchOptions.headless === undefined)
     browser.launchOptions.headless = os.platform() === 'linux' && !process.env.DISPLAY;
 
-  validateOutputDir(result.outputDir);
+  validateStartupConfig(result, false);
 
   return { ...result, browser, configFile };
+}
+
+// The checks of the options that each way to start the server runs: the MCP command line,
+// the command line client and createConnection().
+function validateStartupConfig(config: MergedConfig, skillMode: boolean) {
+  validateOutputDir(config.outputDir);
+  validateMemoryDir(config, skillMode);
+  validateSaveTrace(config, skillMode);
+  validateCursorDuration(config);
 }
 
 function validateOutputDir(outputDir: string | undefined) {
@@ -161,6 +179,62 @@ function validateOutputDir(outputDir: string | undefined) {
     return;
   if (isSystemDirectory(outputDir))
     throw new Error(`--output-dir cannot point to a system directory: ${path.resolve(outputDir)}.`);
+}
+
+function validateMemoryDir(config: MergedConfig, skillMode: boolean) {
+  const memoryDir = config.memoryDir;
+  if (!memoryDir)
+    return;
+  if (isSystemDirectory(memoryDir))
+    throw new Error(`--memory-dir cannot point to a system directory: ${path.resolve(memoryDir)}.`);
+  // The file parameters of the other tools refuse each path in the memory directory. When the workspace
+  // or the output directory is in it, these tools can not read or write a file at all.
+  // The workspace root of an MCP client with roots is not known here, the working directory stands in for it.
+  const realMemoryDir = realPathOrResolved(memoryDir);
+  const workspaceDir = process.cwd();
+  if (isPathInside(realMemoryDir, realPathOrResolved(workspaceDir)))
+    throw new Error(`--memory-dir cannot be the workspace root or a parent directory of it: ${path.resolve(memoryDir)} has the workspace root ${workspaceDir}. Use a directory of its own, for example ${path.join(workspaceDir, '.playwright-memory')}.`);
+  const outputDir = config.outputDir ? path.resolve(config.outputDir) : path.join(workspaceDir, skillMode ? '.playwright-cli' : '.playwright-mcp');
+  if (isPathInside(realMemoryDir, realPathOrResolved(outputDir)))
+    throw new Error(`--memory-dir cannot be the output directory or a parent directory of it: ${path.resolve(memoryDir)} has the output directory ${outputDir}. Use a directory of its own.`);
+}
+
+// The real path of the longest part of the path that exists, with the rest of the path after it.
+function realPathOrResolved(file: string): string {
+  const resolved = path.resolve(file);
+  const tail: string[] = [];
+  for (let current = resolved; ; current = path.dirname(current)) {
+    try {
+      return path.join(fs.realpathSync(current), ...tail);
+    } catch {
+    }
+    if (path.dirname(current) === current)
+      return resolved;
+    tail.unshift(path.basename(current));
+  }
+}
+
+function validateSaveTrace(config: MergedConfig, skillMode: boolean) {
+  if (!config.saveTrace)
+    return;
+  // Each client starts its own trace, and a browser context records one trace at a time.
+  if (config.sharedBrowserContext)
+    throw new Error('--save-trace is not supported with --shared-browser-context.');
+  // The remote browser writes the trace files into its own directory.
+  if (config.browser.remoteEndpoint)
+    throw new Error('--save-trace is not supported with a remote browser endpoint.');
+  // The trace records the calls of the passkey tools with their data, and that data has the private keys.
+  // The command line client does not use the capabilities and has no passkey commands.
+  if (!skillMode && config.capabilities?.includes('auth'))
+    throw new Error('--save-trace is not supported with the "auth" capability: the trace would hold the private keys of the passkeys in plain form. Remove --save-trace, or remove "auth" from --caps.');
+}
+
+function validateCursorDuration(config: MergedConfig) {
+  const duration: unknown = config.cursorDuration;
+  if (duration === undefined)
+    return;
+  if (typeof duration !== 'number' || !Number.isFinite(duration))
+    throw new Error(`cursorDuration must be a number of milliseconds, the value is "${String(duration)}".`);
 }
 
 export async function resolveCLIConfigForCLI(daemonProfilesDir: string, sessionName: string, options: any, env?: NodeJS.ProcessEnv): Promise<FullConfig> {
@@ -208,7 +282,7 @@ export async function resolveCLIConfigForCLI(daemonProfilesDir: string, sessionN
 
   const browser = await validateBrowserConfig(result.browser);
 
-  validateOutputDir(result.outputDir);
+  validateStartupConfig(result, true);
 
   if (!result.extension && !browser.isolated && !browser.userDataDir && !browser.remoteEndpoint && !browser.cdpEndpoint) {
     // No custom value provided, use the daemon data dir.
@@ -422,12 +496,20 @@ function configFromCLIOptions(cliOptions: CLIOptions): Config & { configFile?: s
     ignoreRoots: cliOptions.ignoreRoots,
     codegen: cliOptions.codegen,
     saveSession: cliOptions.saveSession,
+    saveTrace: cliOptions.saveTrace,
     secrets: cliOptions.secrets,
+    recoverStaleRefs: cliOptions.recoverStaleRefs,
     redactUrlParams: cliOptions.redactUrlParams,
+    settleMode: cliOptions.settleMode,
+    requireApproval: cliOptions.requireApproval,
     sharedBrowserContext: cliOptions.sharedBrowserContext,
+    showCursor: cliOptions.showCursor,
     snapshot: cliOptions.snapshotMode || cliOptions.snapshotBoxes !== undefined ? { mode: cliOptions.snapshotMode, boxes: cliOptions.snapshotBoxes } : undefined,
     outputDir: cliOptions.outputDir,
+    memoryDir: cliOptions.memoryDir,
     outputMaxSize: cliOptions.outputMaxSize,
+    maxResponseSize: cliOptions.maxResponseSize,
+    markUntrusted: cliOptions.markUntrusted,
     imageResponses: cliOptions.imageResponses,
     filePaths: cliOptions.filePaths,
     testIdAttribute: cliOptions.testIdAttribute,
@@ -493,6 +575,9 @@ export function configFromEnv(env?: NodeJS.ProcessEnv): Config & { configFile?: 
   options.isolated = envToBoolean(e.PLAYWRIGHT_MCP_ISOLATED);
   if (e.PLAYWRIGHT_MCP_IMAGE_RESPONSES)
     options.imageResponses = enumParser<'allow' | 'omit' | 'only'>('--image-responses', ['allow', 'omit', 'only'], e.PLAYWRIGHT_MCP_IMAGE_RESPONSES);
+  options.markUntrusted = envToBoolean(e.PLAYWRIGHT_MCP_MARK_UNTRUSTED);
+  options.maxResponseSize = numberParser(e.PLAYWRIGHT_MCP_MAX_RESPONSE_SIZE);
+  options.memoryDir = envToString(e.PLAYWRIGHT_MCP_MEMORY_DIR);
   options.mobile = envToBoolean(e.PLAYWRIGHT_MCP_MOBILE);
   options.sandbox = envToBoolean(e.PLAYWRIGHT_MCP_SANDBOX);
   options.outputDir = envToString(e.PLAYWRIGHT_MCP_OUTPUT_DIR);
@@ -500,9 +585,15 @@ export function configFromEnv(env?: NodeJS.ProcessEnv): Config & { configFile?: 
   options.port = numberParser(e.PLAYWRIGHT_MCP_PORT);
   options.proxyBypass = envToString(e.PLAYWRIGHT_MCP_PROXY_BYPASS);
   options.proxyServer = envToString(e.PLAYWRIGHT_MCP_PROXY_SERVER);
+  options.recoverStaleRefs = envToBoolean(e.PLAYWRIGHT_MCP_RECOVER_STALE_REFS);
   options.redactUrlParams = commaSeparatedList(e.PLAYWRIGHT_MCP_REDACT_URL_PARAMS);
   options.remoteHeader = headerParser(envToString(e.PLAYWRIGHT_MCP_REMOTE_HEADERS));
+  options.requireApproval = commaSeparatedList(e.PLAYWRIGHT_MCP_REQUIRE_APPROVAL);
+  options.saveTrace = envToBoolean(e.PLAYWRIGHT_MCP_SAVE_TRACE);
   options.secrets = dotenvFileLoader(e.PLAYWRIGHT_MCP_SECRETS_FILE);
+  if (e.PLAYWRIGHT_MCP_SETTLE_MODE)
+    options.settleMode = enumParser<'fixed' | 'dom'>('--settle-mode', ['fixed', 'dom'], e.PLAYWRIGHT_MCP_SETTLE_MODE);
+  options.showCursor = envToBoolean(e.PLAYWRIGHT_MCP_SHOW_CURSOR);
   options.storageState = envToString(e.PLAYWRIGHT_MCP_STORAGE_STATE);
   options.testIdAttribute = envToString(e.PLAYWRIGHT_MCP_TEST_ID_ATTRIBUTE);
   options.timeoutAction = numberParser(e.PLAYWRIGHT_MCP_TIMEOUT_ACTION);
@@ -561,7 +652,7 @@ function resolveConfigPaths(config: Config, baseDir: string): Config {
         object![key] = path.resolve(baseDir, value) as T[keyof T];
     }
   };
-  resolve(config, 'outputDir');
+  resolve(config, 'outputDir', 'memoryDir');
   resolve(config.browser, 'userDataDir');
   resolve(config.browser?.launchOptions, 'executablePath', 'tracesDir', 'downloadsPath', 'artifactsDir');
   // An inline storage state object is kept as is.

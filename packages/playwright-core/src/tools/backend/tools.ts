@@ -15,18 +15,22 @@
  */
 
 import * as z from 'zod';
+import askHuman from './askHuman';
 import common from './common';
 import config from './config';
 import console from './console';
 import cookies from './cookies';
+import credentials from './credentials';
 import devtools from './devtools';
 import dialogs from './dialogs';
 import emulation from './emulation';
 import evaluate from './evaluate';
+import extract from './extract';
 import files from './files';
 import find from './find';
 import form from './form';
 import keyboard from './keyboard';
+import memory from './memory';
 import mouse from './mouse';
 import navigate from './navigate';
 import network from './network';
@@ -38,6 +42,7 @@ import snapshot from './snapshot';
 import screenshot from './screenshot';
 import storage from './storage';
 import tabs from './tabs';
+import totp from './totp';
 import tracing from './tracing';
 import verify from './verify';
 import video from './video';
@@ -49,14 +54,17 @@ import type { Tool } from './tool';
 import type { ContextConfig } from './context';
 
 export const browserTools: Tool<any>[] = [
+  ...askHuman,
   ...common,
   ...config,
   ...console,
   ...cookies,
+  ...credentials,
   ...devtools,
   ...dialogs,
   ...emulation,
   ...evaluate,
+  ...extract,
   ...files,
   ...find,
   ...form,
@@ -72,6 +80,7 @@ export const browserTools: Tool<any>[] = [
   ...snapshot,
   ...storage,
   ...tabs,
+  ...totp,
   ...tracing,
   ...verify,
   ...video,
@@ -80,8 +89,15 @@ export const browserTools: Tool<any>[] = [
   ...webstorage,
 ];
 
-export function filteredTools(config: Pick<ContextConfig, 'capabilities'>) {
-  return browserTools.filter(tool => tool.capability.startsWith('core') || config.capabilities?.includes(tool.capability)).filter(tool => !tool.skillOnly).map(tool => ({
+// The names of all tools that an MCP server can have, with each capability and each option on.
+export function mcpToolNames(): string[] {
+  return [...browserTools, ...memory].filter(tool => !tool.skillOnly).map(tool => tool.schema.name);
+}
+
+export function filteredTools(config: Pick<ContextConfig, 'capabilities' | 'memoryDir'>) {
+  // The site memory tools exist only when there is a memory directory.
+  const tools = config.memoryDir ? [...browserTools, ...memory] : browserTools;
+  return tools.filter(tool => tool.capability.startsWith('core') || config.capabilities?.includes(tool.capability)).filter(tool => !tool.skillOnly).map(tool => ({
     ...tool,
     schema: {
       ...tool.schema,

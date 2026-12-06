@@ -64,7 +64,7 @@ const requests = defineTabTool({
       const optionName = tab.context.config.skillMode ? '--static' : '"static"';
       lines.push(`\nNote: ${hiddenStaticCount} static request${hiddenStaticCount === 1 ? '' : 's'} not shown, run with ${optionName} option to see ${hiddenStaticCount === 1 ? 'it' : 'them'}.`);
     }
-    await response.addResult('Network', lines.join('\n'), { prefix: 'network', ext: 'log', suggestedFilename: params.filename });
+    await response.addResult('Network', lines.join('\n'), { prefix: 'network', ext: 'log', suggestedFilename: params.filename }, { untrusted: true });
   },
 });
 
@@ -97,7 +97,7 @@ const request = defineTabTool({
       await renderRequestPart(request, params.part, response, params.filename);
       return;
     }
-    await response.addResult('Request', renderRequestDetails(params.index, request, !!tab.context.config.skillMode), { prefix: 'request', ext: 'log', suggestedFilename: params.filename });
+    await response.addResult('Request', renderRequestDetails(params.index, request, !!tab.context.config.skillMode), { prefix: 'request', ext: 'log', suggestedFilename: params.filename }, { untrusted: true });
   },
 });
 
@@ -207,20 +207,20 @@ function computeDurationMs(request: playwright.Request): number | undefined {
 
 async function renderRequestPart(request: playwright.Request, part: RequestPart, response: ToolResponse, suggestedFilename: string | undefined): Promise<void> {
   if (part === 'request-headers') {
-    await response.addResult('Request headers', renderHeaders(request.headers()), { prefix: 'request', ext: 'txt', suggestedFilename });
+    await response.addResult('Request headers', renderHeaders(request.headers()), { prefix: 'request', ext: 'txt', suggestedFilename }, { untrusted: true });
     return;
   }
   if (part === 'request-body') {
     const data = request.postData();
     if (data !== null)
-      await response.addResult('Request body', data, { prefix: 'request', ext: 'txt', suggestedFilename });
+      await response.addResult('Request body', data, { prefix: 'request', ext: 'txt', suggestedFilename }, { untrusted: true });
     return;
   }
   const httpResponse = request.existingResponse();
   if (!httpResponse)
     return;
   if (part === 'response-headers') {
-    await response.addResult('Response headers', renderHeaders(httpResponse.headers()), { prefix: 'response', ext: 'txt', suggestedFilename });
+    await response.addResult('Response headers', renderHeaders(httpResponse.headers()), { prefix: 'response', ext: 'txt', suggestedFilename }, { untrusted: true });
     return;
   }
   // response-body
@@ -232,12 +232,14 @@ async function renderRequestPart(request: playwright.Request, part: RequestPart,
     } catch {
       return;
     }
-    await response.addResult('Response body', text, { prefix: 'response', ext: 'txt', suggestedFilename });
+    await response.addResult('Response body', text, { prefix: 'response', ext: 'txt', suggestedFilename }, { untrusted: true });
     return;
   }
   const path = await saveResponseBody(request, response, suggestedFilename);
-  if (path !== undefined)
+  if (path !== undefined) {
     response.addTextResult(path);
+    response.addUntrustedNote('file');
+  }
 }
 
 function renderHeaders(headers: Record<string, string>): string {

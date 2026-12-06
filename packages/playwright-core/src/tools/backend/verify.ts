@@ -126,14 +126,14 @@ const verifyValue = defineTabTool({
     if (params.type === 'textbox' || params.type === 'slider' || params.type === 'combobox') {
       const value = await locator.inputValue(tab.expectTimeoutOptions);
       if (value !== params.value) {
-        response.addError(`Expected value "${params.value}", but got "${value}"`);
+        response.addError(`Expected value "${params.value}", but got ${response.markUntrusted(`"${value}"`)}`);
         return;
       }
       response.addAction({ name: 'assertValue', selector, value: params.value });
     } else if (params.type === 'checkbox' || params.type === 'radio') {
       const value = await locator.isChecked(tab.expectTimeoutOptions);
       if (value !== (params.value === 'true')) {
-        response.addError(`Expected value "${params.value}", but got "${value}"`);
+        response.addError(`Expected value "${params.value}", but got ${response.markUntrusted(`"${value}"`)}`);
         return;
       }
       response.addAction({ name: 'assertChecked', selector, checked: value });

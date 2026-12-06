@@ -26,7 +26,11 @@ import { isPathInside, isSystemDirectory, isWritableDirectory, resolveSymlinks, 
 import { playwright } from '../../inprocess';
 
 import { dedent, languageGeneratorId, secretCode } from './codegen';
+import { isInSiteMemoryDir } from './siteMemory';
 import { Tab } from './tab';
+import { otpauthSeed, totpSeedForms } from './totpSeed';
+import { Cursor } from './cursor';
+import { TraceSaver } from './saveTrace';
 import { throwIfExecutableMissing } from '../utils/browserErrors';
 
 import type { BrowserContextEx } from './browserContextEx';
@@ -52,13 +56,20 @@ export type ContextConfig = {
     blockedOrigins?: string[];
   };
   outputDir?: string;
+  memoryDir?: string;
   outputMaxSize?: number;
+  maxResponseSize?: number;
+  markUntrusted?: boolean;
+  requireApproval?: string[];
   saveSession?: boolean;
+  saveTrace?: boolean;
   secrets?: Record<string, string>;
   redactUrlParams?: string[];
   sharedBrowserContext?: boolean;
+  showCursor?: boolean;
+  cursorDuration?: number;
   snapshot?: {
-    mode?: 'full' | 'none';
+    mode?: 'full' | 'incremental' | 'none';
     boxes?: boolean;
   };
   testIdAttribute?: string;
@@ -69,8 +80,13 @@ export type ContextConfig = {
     expect?: number;
     settle?: number;
   };
+  settleMode?: 'fixed' | 'dom';
+  recoverStaleRefs?: boolean;
   browser?: {
+    launchOptions?: { headless?: boolean };
     contextOptions?: playwrightTypes.BrowserContextOptions;
+    cdpEndpoint?: string;
+    remoteEndpoint?: string | { endpoint: string };
     initScript?: string[];
     initPage?: string[];
   };
@@ -133,12 +149,16 @@ export class Context {
     name: string;
     traces: (TraceInfo & { browserContext: playwrightTypes.BrowserContext })[];
   } | undefined;
+  readonly traceSaver: TraceSaver | undefined;
+  readonly cursor: Cursor | undefined;
   private _disposables: Disposable[] = [];
   private _outputFiles = new Set<string>();
 
   private _webmcpToolsSignature = '';
   private _redactUrlParamsRegex: RegExp | undefined;
+  private _derivedSecrets: { name: string, value: string, expires: number }[] = [];
 
+  private _recoveredRefNotes: string[] = [];
   private _pendingUnhandledRejections: unknown[] = [];
   private _unhandledRejectionListeners = new Set<(reason: unknown) => void>();
   private _onUnhandledRejection = (reason: unknown) => {
@@ -159,12 +179,27 @@ export class Context {
     // The value ends where a URL would end inside markdown, YAML or JSON.
     if (redactUrlParams?.length)
       this._redactUrlParamsRegex = new RegExp(`([?&#](?:${redactUrlParams.map(escapeRegExp).join('|')})=)[^&#\\s"'<>()\\[\\]\`\\\\]+`, 'gi');
+    // The whole value of a secret is hidden. A page with the setup of two-factor authentication shows
+    // only the seed that is inside an otpauth:// URI, so the seed is hidden from the start too.
+    for (const [secretName, secretValue] of Object.entries(this.config.secrets ?? {})) {
+      const seed = otpauthSeed(secretValue ?? '');
+      if (seed)
+        this.addTotpSeed(secretName, seed);
+    }
+    if (this.config.saveTrace) {
+      // Each browser context starts to record when it is initialized.
+      this._tracing = { name: 'trace-' + Date.now(), traces: [] };
+      this.traceSaver = new TraceSaver(this, this._tracing.name);
+    }
+    if (this.config.showCursor)
+      this.cursor = new Cursor(this.config.cursorDuration);
     testDebug('create context');
     process.on('unhandledRejection', this._onUnhandledRejection);
   }
 
   async dispose() {
     process.off('unhandledRejection', this._onUnhandledRejection);
+    await this.traceSaver?.dispose();
     await this.stopRecording();
     await this.stopVideoRecording();
     await disposeAll(this._disposables);
@@ -174,6 +209,15 @@ export class Context {
     this._setCurrentTab(undefined);
     await Promise.all([...this._browserContexts].filter(([isolatedContext]) => isolatedContext).map(([, browserContext]) => browserContext.then(c => c.close()).catch(() => {})));
     this._browserContexts.clear();
+  }
+
+  addRecoveredRefNote(note: string) {
+    this._recoveredRefNotes.push(note);
+  }
+
+  // Each note goes into the response of the tool call that recovered the ref.
+  takeRecoveredRefNotes(): string[] {
+    return this._recoveredRefNotes.splice(0);
   }
 
   drainPendingUnhandledRejections(): unknown[] {
@@ -342,6 +386,10 @@ export class Context {
     return tracing.traces;
   }
 
+  traces(): TraceInfo[] {
+    return this._tracing?.traces ?? [];
+  }
+
   private async _startContextTracing(isolatedContext: string | undefined, browserContext: playwrightTypes.BrowserContext) {
     const tracing = this._tracing;
     if (!tracing || tracing.traces.some(trace => trace.browserContext === browserContext))
@@ -374,7 +422,7 @@ export class Context {
       throwIfExecutableMissing(error, 'ffmpeg', this.config.skillMode);
       throw error;
     });
-    if (cursor) {
+    if (cursor && !this.cursor) {
       // Show the cursor only, the action title is what `browser_video_show_actions` is for.
       await page.screencast.showActions({ cursor: 'pointer', duration: kCursorDuration, style: { title: 'display: none' } });
     }
@@ -386,6 +434,7 @@ export class Context {
     if (!this._currentTab)
       this._setCurrentTab(tab);
     this._startPageVideo(page).catch(() => {});
+    this.cursor?.attach(page);
   }
 
   private _onPageClosed(tab: Tab) {
@@ -495,10 +544,14 @@ export class Context {
     for (const route of this._routes)
       await browserContext.route(route.pattern, route.handler);
 
+    // The session trace starts before the pages are registered, so that it has the work of the init pages.
+    if (this.traceSaver)
+      await this._startContextTracing(isolatedContext, browserContext);
     for (const page of browserContext.pages())
       this._onPageCreated(page, isolatedContext);
     disposables.push(eventsHelper.addEventListener(browserContext, 'page', page => this._onPageCreated(page, isolatedContext)));
-    await this._startContextTracing(isolatedContext, browserContext);
+    if (!this.traceSaver)
+      await this._startContextTracing(isolatedContext, browserContext);
     return browserContext;
   }
 
@@ -531,11 +584,27 @@ export class Context {
     };
   }
 
+  // Hides a value that is computed from a secret, for example a one-time password, until it expires.
+  addDerivedSecret(secretName: string, value: string, expires: number) {
+    this._derivedSecrets = this._derivedSecrets.filter(secret => secret.expires > Date.now() && secret.value !== value);
+    this._derivedSecrets.push({ name: secretName, value, expires });
+  }
+
+  // Hides a base32 seed in the forms in which a page can show it. These values do not expire.
+  addTotpSeed(secretName: string, seed: string) {
+    for (const form of totpSeedForms(seed))
+      this.addDerivedSecret(secretName, form, Infinity);
+  }
+
   redactSecrets(text: string): string {
     for (const [secretName, secretValue] of Object.entries(this.config.secrets ?? {})) {
       if (!secretValue)
         continue;
       text = text.replaceAll(secretValue, `<secret>${secretName}</secret>`);
+    }
+    for (const secret of this._derivedSecrets) {
+      if (secret.expires > Date.now())
+        text = text.replaceAll(secret.value, `<secret>${secret.name}</secret>`);
     }
     if (this._redactUrlParamsRegex)
       text = text.replace(this._redactUrlParamsRegex, '$1<redacted>');
@@ -613,6 +682,10 @@ async function gitIgnoreDefaultOutputDir(options: ContextOptions) {
 }
 
 async function checkFile(options: ContextOptions, resolvedFilename: string, flags: { origin: 'code' | 'llm' }) {
+  // The notes of the site memory are for the memory tools only, also when the directory is in an allowed root.
+  if (flags.origin === 'llm' && options.config.memoryDir && await isInSiteMemoryDir(options.config.memoryDir, resolvedFilename))
+    throw new Error(`File access denied: ${resolvedFilename} is in the site memory directory. Only browser_memory_read and browser_memory_write can read and write the notes of a site.`);
+
   // Trust code and unrestricted file access.
   if (flags.origin === 'code' || options.config.allowUnrestrictedFileAccess || options.config.skillMode)
     return;

@@ -453,6 +453,21 @@ const evaluate = declareCommand({
   toolParams: ({ func, target, filename, format }) => ({ function: func, filename, target, format }),
 });
 
+const extract = declareCommand({
+  name: 'extract',
+  description: 'Extract the readable content of the page or element as markdown, plain text or table data',
+  category: 'core',
+  args: z.object({
+    target: z.string().optional().describe(elementTargetDescription),
+  }),
+  options: z.object({
+    format: z.enum(['markdown', 'text', 'tables']).optional().describe('Result format: markdown (default), text (plain text without links), or tables (each table as JSON with headers and rows).'),
+    filename: z.string().optional().describe('Save the content to a file instead of returning it in the response.'),
+  }),
+  toolName: 'browser_extract_content',
+  toolParams: ({ target, format, filename }) => ({ target, format, filename }),
+});
+
 const dialogAccept = declareCommand({
   name: 'dialog-accept',
   description: 'Accept a dialog',
@@ -927,9 +942,10 @@ const screenshot = declareCommand({
     type: z.enum(['png', 'jpeg', 'webp']).optional().describe('Image format. If unset, inferred from the filename extension, otherwise png.'),
     ['full-page']: z.boolean().optional().describe('When true, takes a screenshot of the full scrollable page, instead of the currently visible viewport.'),
     hires: z.boolean().optional().describe('When true, captures a high-resolution screenshot using device pixels (accounts for the device pixel ratio), instead of CSS pixels.'),
+    labels: z.boolean().optional().describe('When true, draws a box and the element ref on each interactive element visible in the viewport, and lists them. Not with a target or --full-page.'),
   }),
   toolName: 'browser_take_screenshot',
-  toolParams: ({ target, filename, type, ['full-page']: fullPage, hires }) => ({ filename, target, type, fullPage, scale: hires ? 'device' : undefined }),
+  toolParams: ({ target, filename, type, ['full-page']: fullPage, hires, labels }) => ({ filename, target, type, fullPage, scale: hires ? 'device' : undefined, labels }),
 });
 
 const pdfSave = declareCommand({
@@ -1350,6 +1366,7 @@ const commandsArray: AnyCommandSchema[] = [
   snapshot,
   find,
   evaluate,
+  extract,
   consoleList,
   dialogAccept,
   dialogDismiss,

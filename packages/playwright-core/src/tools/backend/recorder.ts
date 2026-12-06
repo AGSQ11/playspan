@@ -60,6 +60,7 @@ const stopRecording = defineTool({
     } else {
       const codeframe = codeframeForLanguage(context.codegenLanguage());
       response.addTextResult(`Recording stopped. Recorded actions:\n\n\`\`\`${codeframe}\n${recordedActions.join('\n')}\n\`\`\``);
+      response.addUntrustedNote('code');
     }
     response.setIncludeSnapshot();
   },

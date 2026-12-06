@@ -35,7 +35,7 @@ const localStorageList = defineTabTool({
     if (items.length === 0)
       response.addTextResult('No localStorage items found');
     else
-      response.addTextResult(items.map(item => `${item.name}=${item.value}`).join('\n'));
+      response.addTextResult(response.markUntrusted(items.map(item => `${item.name}=${item.value}`).join('\n')));
     response.addCode(`await page.localStorage.items();`);
   },
 });
@@ -59,7 +59,7 @@ const localStorageGet = defineTabTool({
     if (value === null)
       response.addTextResult(`localStorage key '${params.key}' not found`);
     else
-      response.addTextResult(`${params.key}=${value}`);
+      response.addTextResult(response.markUntrusted(`${params.key}=${value}`));
     response.addCode(`await page.localStorage.getItem(${escapeWithQuotes(params.key)});`);
   },
 });
@@ -139,7 +139,7 @@ const sessionStorageList = defineTabTool({
     if (items.length === 0)
       response.addTextResult('No sessionStorage items found');
     else
-      response.addTextResult(items.map(item => `${item.name}=${item.value}`).join('\n'));
+      response.addTextResult(response.markUntrusted(items.map(item => `${item.name}=${item.value}`).join('\n')));
     response.addCode(`await page.sessionStorage.items();`);
   },
 });
@@ -163,7 +163,7 @@ const sessionStorageGet = defineTabTool({
     if (value === null)
       response.addTextResult(`sessionStorage key '${params.key}' not found`);
     else
-      response.addTextResult(`${params.key}=${value}`);
+      response.addTextResult(response.markUntrusted(`${params.key}=${value}`));
     response.addCode(`await page.sessionStorage.getItem(${escapeWithQuotes(params.key)});`);
   },
 });

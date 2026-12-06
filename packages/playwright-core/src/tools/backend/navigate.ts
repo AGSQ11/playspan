@@ -16,6 +16,7 @@
 
 import * as z from 'zod';
 import { defineTool, defineTabTool } from './tool';
+import { addSiteMemoryToResponse } from './siteMemory';
 
 const navigate = defineTool({
   capability: 'core-navigation',
@@ -36,6 +37,7 @@ const navigate = defineTool({
 
     response.setIncludeSnapshot();
     response.addAction({ name: 'navigate', url });
+    await addSiteMemoryToResponse(context, tab.page.url(), response);
   },
 });
 

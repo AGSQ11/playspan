@@ -60,6 +60,12 @@ playwright-cli eval "el => el.textContent" e5
 # get element id, class, or any attribute not visible in the snapshot
 playwright-cli eval "el => el.id" e5
 playwright-cli eval "el => el.getAttribute('data-testid')" e5
+# read the page content as markdown: the main content of the page, or one element
+playwright-cli extract
+playwright-cli extract e5 --filename=article.md
+# plain text without links, or each table as JSON with headers and rows
+playwright-cli extract --format=text
+playwright-cli extract --format=tables
 playwright-cli dialog-accept
 playwright-cli dialog-accept "confirmation text"
 playwright-cli dialog-dismiss
@@ -105,6 +111,8 @@ playwright-cli screenshot
 playwright-cli screenshot e5
 playwright-cli screenshot --filename=page.png
 playwright-cli screenshot --hires
+# draw the ref of each interactive element on the screenshot, to match refs with what is visible
+playwright-cli screenshot --labels
 playwright-cli pdf --filename=page.pdf
 ```
 

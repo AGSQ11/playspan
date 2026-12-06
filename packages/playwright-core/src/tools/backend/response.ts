@@ -20,16 +20,20 @@ import path from 'path';
 import debug from 'debug';
 import { actionInContext, codeframeForLanguage, renderCode, substituteSecrets } from './codegen';
 import { renderModalStates } from './tab';
+import { detectCaptcha, renderCaptchaNote } from './captcha';
 import { renderWebMCPToolsYaml, webmcpToolsJSON } from './webmcp';
+import { incrementalSnapshotLegend, unchangedSnapshotMessage } from './snapshotDiff';
+import { UntrustedMarker, untrustedCodeNote, untrustedFileNote } from './untrusted';
 
 import { isSuitableOutputDirectory, outputDir as resolveOutputDir } from './context';
 
 import type * as playwright from '../../..';
 import type * as actions from '@isomorphic/codegen/actions';
 import type { CodeItem } from './codegen';
-import type { TabHeader } from './tab';
+import type { Tab, TabHeader } from './tab';
 import type { CallToolResult, ImageContent, TextContent } from '@modelcontextprotocol/sdk/types.js';
 import type { Context, FilenameTemplate } from './context';
+import type { IncrementalSnapshot } from './snapshotDiff';
 
 export const requestDebug = debug('pw:mcp:request');
 
@@ -46,6 +50,12 @@ type Section = {
   key?: string; // Property name in the json output, defaults to the lower-cased title.
   content: SectionContent;
   isError?: boolean;
+  // The content comes from the web page.
+  untrusted?: boolean;
+  // Lines from Playwright that go before and after the content. They are set only when
+  // the content of the web page is marked, so that these lines stay outside the marks.
+  before?: string[];
+  after?: string[];
   codeframe?: 'yaml' | 'js' | 'json' | 'python' | 'java' | 'csharp';
 };
 
@@ -54,12 +64,14 @@ export class Response {
   private _errors: string[] = [];
   private _code: CodeItem[] = [];
   private _context: Context;
-  private _includeSnapshot: 'none' | 'full' | 'explicit' = 'none';
+  private _includeSnapshot: 'none' | 'full' | 'incremental' | 'explicit' = 'none';
   private _includeSnapshotFileName: string | undefined;
   private _includeSnapshotRoot: playwright.Locator | undefined;
   private _includeSnapshotDepth: number | undefined;
   private _includeSnapshotBoxes: boolean | undefined;
   private _isClose: boolean = false;
+  private _reportsPageState = false;
+  private _canAskHuman: boolean;
 
   readonly toolName: string;
   readonly toolArgs: Record<string, any>;
@@ -69,8 +81,10 @@ export class Response {
   private _raw: boolean;
   private _json: boolean;
   private _writtenFiles = new Set<string>();
+  // Set when the content of the web page is marked as untrusted in this response.
+  private _untrustedMarker: UntrustedMarker | undefined;
 
-  constructor(context: Context, toolName: string, toolArgs: Record<string, any>, options?: { relativeTo?: string, raw?: boolean, json?: boolean, commandName?: string }) {
+  constructor(context: Context, toolName: string, toolArgs: Record<string, any>, options?: { relativeTo?: string, raw?: boolean, json?: boolean, commandName?: string, canAskHuman?: boolean }) {
     this._context = context;
     this.toolName = toolName;
     this.toolArgs = toolArgs;
@@ -78,6 +92,29 @@ export class Response {
     this._clientWorkspace = options?.relativeTo ?? context.options.cwd;
     this._json = options?.json ?? false;
     this._raw = this._json || (options?.raw ?? false);
+    this._canAskHuman = options?.canAskHuman ?? false;
+    // The raw and json outputs are for programs, they have no marks.
+    if (context.config.markUntrusted && !this._raw)
+      this._untrustedMarker = new UntrustedMarker();
+  }
+
+  /**
+   * Marks text that comes from the web page as untrusted data, for example
+   * `response.addTextResult(response.markUntrusted(text))`.
+   * Returns the text as is unless the marks are on.
+   */
+  markUntrusted(text: string): string {
+    return this._untrustedMarker ? this._untrustedMarker.wrap(text) : text;
+  }
+
+  /**
+   * Adds a one-line note after a result that has text of the web page and can not go inside
+   * the marks: code with the names of elements, or a link to a file with the content of the page.
+   * Adds nothing unless the marks are on.
+   */
+  addUntrustedNote(kind: 'code' | 'file') {
+    if (this._untrustedMarker)
+      this.addTextResult(kind === 'code' ? untrustedCodeNote : untrustedFileNote);
   }
 
   private _printablePath(fileName: string): string {
@@ -111,12 +148,15 @@ export class Response {
     this._results.push(text);
   }
 
-  async addResult(title: string, data: Buffer | string, file: FilenameTemplate) {
+  // Pass `untrusted` when the data comes from the web page.
+  async addResult(title: string, data: Buffer | string, file: FilenameTemplate, options: { untrusted?: boolean } = {}) {
     if (file.suggestedFilename || typeof data !== 'string') {
       const resolvedFile = await this.resolveClientOutputFile(file, title);
       await this.addFileResult(resolvedFile, data);
+      if (options.untrusted)
+        this.addUntrustedNote('file');
     } else {
-      this.addTextResult(data);
+      this.addTextResult(options.untrusted ? this.markUntrusted(data) : data);
     }
   }
 
@@ -159,11 +199,13 @@ export class Response {
   }
 
   setIncludeSnapshot() {
+    this._reportsPageState = true;
     this._includeSnapshot = this._context.config.snapshot?.mode ?? 'full';
     this._includeSnapshotBoxes = this._context.config.snapshot?.boxes;
   }
 
   setIncludeFullSnapshot(includeSnapshotFileName?: string, root?: playwright.Locator, depth?: number, boxes?: boolean) {
+    this._reportsPageState = true;
     this._includeSnapshot = 'explicit';
     this._includeSnapshotFileName = includeSnapshotFileName;
     this._includeSnapshotDepth = depth;
@@ -173,12 +215,14 @@ export class Response {
 
   async serialize(): Promise<CallToolResult> {
     const allSections = await this._build();
-    await this._enforceOutputBudget();
     const rawSections = ['Error', 'Result', 'WebMCP tools', 'Snapshot'] as const;
     const sections = this._raw ? allSections.filter(section => rawSections.includes(section.title as typeof rawSections[number])) : allSections;
 
     const isError = sections.some(section => section.isError);
     let serializedText: string;
+    const text: string[] = [];
+    // The code blocks of this response, as the indexes of their first and last lines in `text`.
+    const codeBlocks: { open: number, close: number }[] = [];
     if (this._json) {
       const payload: Record<string, unknown> = {};
       if (isError)
@@ -201,18 +245,27 @@ export class Response {
       }
       serializedText = JSON.stringify(payload, null, 2);
     } else {
-      const text: string[] = [];
       for (const section of sections) {
         const lines = Array.isArray(section.content) ? section.content : (section.content.json === undefined ? [] : [JSON.stringify(section.content.json, null, 2)]);
         if (!lines.length)
           continue;
         if (!this._raw) {
+          const untrustedMarker = section.untrusted ? this._untrustedMarker : undefined;
           text.push(`### ${section.title}`);
+          text.push(...section.before ?? []);
+          if (untrustedMarker)
+            text.push(untrustedMarker.begin());
+          const open = text.length;
           if (section.codeframe)
             text.push(`\`\`\`${section.codeframe}`);
           text.push(...lines);
-          if (section.codeframe)
+          if (section.codeframe) {
+            codeBlocks.push({ open, close: text.length });
             text.push('```');
+          }
+          if (untrustedMarker)
+            text.push(untrustedMarker.end());
+          text.push(...section.after ?? []);
         } else {
           text.push(...lines);
         }
@@ -223,16 +276,86 @@ export class Response {
     const imageResponses = this._context.config.imageResponses ?? 'allow';
     const images: ImageContent[] = imageResponses === 'omit' ? [] : this._imageResults.map(imageResult => ({ type: 'image', data: imageResult.data.toString('base64'), mimeType: `image/${imageResult.imageType}` }));
     const imagesOnly = imageResponses === 'only' && images.length > 0 && !isError;
+    // The place of a line in the text that has no secrets.
+    const lineStart = (index: number) => index ? this._context.redactSecrets(text.slice(0, index).join('\n')).length + 1 : 0;
+    const isInCodeBlock = (position: number) => codeBlocks.some(block => lineStart(block.open) + 3 <= position && position < lineStart(block.close) + 3);
     const content: (TextContent | ImageContent)[] = imagesOnly ? images : [
-      { type: 'text', text: sanitizeUnicode(this._context.redactSecrets(serializedText)) },
+      { type: 'text', text: sanitizeUnicode(await this._enforceMaxResponseSize(this._context.redactSecrets(serializedText), isError, isInCodeBlock)) },
       ...images,
     ];
+    await this._enforceOutputBudget();
 
     return {
       content,
       ...(this._isClose ? { isClose: true } : {}),
       ...(isError ? { isError: true } : {}),
     };
+  }
+
+  /**
+   * Serializes an error that the tool threw. The response has only the error, the other parts are dropped.
+   * The message can have text of the web page, for example the element that an action waited for.
+   */
+  async serializeError(message: string): Promise<CallToolResult> {
+    const text = this._json ? JSON.stringify({ isError: true, error: message }, null, 2) : `### Error\n${this.markUntrusted(message)}`;
+    return {
+      content: [{ type: 'text', text: await this._enforceMaxResponseSize(this._context.redactSecrets(text), true, () => false) }],
+      isError: true,
+    };
+  }
+
+  // Pass no snapshot when the client receives something else in its place.
+  private _incrementalSnapshot(tab: Tab | undefined, ariaSnapshot: string | undefined): IncrementalSnapshot | undefined {
+    if (!tab || this._context.config.snapshot?.mode !== 'incremental')
+      return;
+    // The next incremental snapshot is compared to the last snapshot of the whole page that the client received.
+    // After any other view of the page, the client knows more than that snapshot has, so it is not used.
+    const wholePage = ariaSnapshot !== undefined && !this._includeSnapshotRoot && !this._includeSnapshotDepth && !!this._includeSnapshotBoxes === !!this._context.config.snapshot?.boxes;
+    if (!wholePage) {
+      tab.snapshotTracker.forget();
+      return;
+    }
+    if (this._includeSnapshot === 'incremental')
+      return tab.snapshotTracker.update(ariaSnapshot);
+    tab.snapshotTracker.remember(ariaSnapshot);
+  }
+
+  // The text has no secrets at this point, so that a cut can not leave a part of a secret.
+  // `isInCodeBlock` tells if a place in the text is inside a code block of this response.
+  private async _enforceMaxResponseSize(text: string, isError: boolean, isInCodeBlock: (position: number) => boolean): Promise<string> {
+    const maxSize = this._context.config.maxResponseSize;
+    if (!maxSize || text.length <= maxSize)
+      return text;
+
+    // The tool did its work at this point, so a file that can not be written must not replace the result.
+    let resolvedFile: ResolvedFile | undefined;
+    let saveError: string | undefined;
+    try {
+      resolvedFile = await this.resolveClientOutputFile({ prefix: 'full-response', ext: this._json ? 'json' : 'md' }, 'Full response');
+      await fs.promises.writeFile(resolvedFile.fileName, text, 'utf-8');
+      this._writtenFiles.add(path.resolve(resolvedFile.fileName));
+    } catch (error) {
+      resolvedFile = undefined;
+      saveError = `The full response could not be saved to a file: ${error instanceof Error ? error.message : String(error)}`;
+    }
+
+    // Cut at the end of a line when that keeps most of the allowed text.
+    const lineEnd = text.lastIndexOf('\n', maxSize);
+    let head = text.substring(0, lineEnd < maxSize / 2 ? maxSize : lineEnd);
+    const size = `The response has ${text.length} characters, only the first ${head.length} are shown.`;
+    const hint = this._context.config.skillMode
+      ? 'To get a smaller response: search the page with the find command, take a snapshot of a part of the page with the snapshot command and its target argument or --depth option, or save the result to a file with the --filename option.'
+      : 'To get a smaller response: search the page with browser_find, take a snapshot of a part of the page with the "target" or "depth" parameters of browser_snapshot, or save the result to a file with the "filename" parameter.';
+    if (this._json)
+      return JSON.stringify({ ...(isError ? { isError: true } : {}), truncated: { message: size, ...(resolvedFile ? { file: resolvedFile.relativeName } : { error: saveError }), hint }, text: head }, null, 2);
+
+    // Do not leave a code block of this response open. The text of the page can have lines
+    // that look like the start or the end of a code block, they are not counted.
+    if (isInCodeBlock(head.length))
+      head += '\n```';
+    if (this._untrustedMarker)
+      head = this._untrustedMarker.close(head);
+    return [head, '### Response truncated', `- ${size}`, resolvedFile ? resolvedFile.printableLink : `- ${saveError}`, `- ${hint}`].join('\n');
   }
 
   private async _enforceOutputBudget(): Promise<void> {
@@ -255,7 +378,7 @@ export class Response {
     for (const entry of entries) {
       if (total <= maxSize)
         break;
-      if (this._writtenFiles.has(entry.path))
+      if (this._writtenFiles.has(entry.path) || this._context.traceSaver?.keepsFile(dir, entry.path))
         continue;
       try {
         await fs.promises.unlink(entry.path);
@@ -268,11 +391,12 @@ export class Response {
 
   private async _build(): Promise<Section[]> {
     const sections: Section[] = [];
-    const addSection = (title: string, content: SectionContent, codeframe?: Section['codeframe'], key?: string) => {
-      const section = { title, key, content, isError: title === 'Error', codeframe };
+    const addSection = (title: string, content: SectionContent, codeframe?: Section['codeframe'], key?: string, untrusted?: boolean, around?: Pick<Section, 'before' | 'after'>) => {
+      const section = { title, key, content, isError: title === 'Error', codeframe, untrusted, ...around };
       sections.push(section);
       return content;
     };
+    const marked = !!this._untrustedMarker;
 
     if (this._errors.length)
       addSection('Error', this._errors);
@@ -280,11 +404,16 @@ export class Response {
     if (this._results.length)
       addSection('Result', this._results);
 
+    const recoveredRefs = this._context.takeRecoveredRefNotes();
+    if (recoveredRefs.length)
+      // A note has the role and the name that the page gave to the element.
+      addSection('Recovered refs', recoveredRefs, undefined, 'recoveredRefs', true, marked ? { after: ['- A stale ref was replaced. Check in the snapshot that each new ref is the element you meant before you continue.'] } : undefined);
+
     // Code
     const codegen = this._context.config.codegen ?? 'typescript';
     if (codegen !== 'none' && this._code.length) {
       const code = substituteSecrets(renderCode(this._code, codegen), codegen, Object.keys(this._context.config.secrets ?? {}));
-      addSection('Ran Playwright code', code, codeframeForLanguage(codegen));
+      addSection('Ran Playwright code', code, codeframeForLanguage(codegen), undefined, false, marked ? { after: [untrustedCodeNote] } : undefined);
     }
 
     // Render tab titles upon changes or when more than one tab.
@@ -292,13 +421,17 @@ export class Response {
     const ariaFormat = this._includeSnapshot === 'none' ? 'none' : (this._json && !snapshotToFile ? 'json' : 'text');
     const updateWebMCP = this._includeSnapshot !== 'none'; // Collect the page's WebMCP tools whenever a snapshot is taken anyway.
     const logRelativeTo = this._context.config.filePaths === 'absolute' ? undefined : this._clientWorkspace;
+    const snapshotTab = this._context.currentTab();
     const tabSnapshot = this._context.currentTab() ? await this._context.currentTabOrDie().captureSnapshot(this._includeSnapshotRoot, this._includeSnapshotDepth, this._includeSnapshotBoxes, logRelativeTo, ariaFormat, updateWebMCP) : undefined;
     const tabHeaders = await Promise.all(this._context.tabs().map(tab => tab.headerSnapshot()));
     if (this._includeSnapshot !== 'none' || tabHeaders.some(header => header.changed)) {
       if (tabHeaders.length !== 1)
-        addSection('Open tabs', renderTabsMarkdown(tabHeaders));
+        addSection('Open tabs', renderTabsMarkdown(tabHeaders), undefined, undefined, tabHeaders.length > 0);
       const currentTab = tabHeaders.find(h => h.current) ?? tabHeaders[0];
-      if (currentTab) {
+      if (currentTab && marked) {
+        const { fromPage, fromPlaywright } = renderTabParts(currentTab, true);
+        addSection('Page', fromPage, undefined, undefined, true, { after: fromPlaywright });
+      } else if (currentTab) {
         addSection('Page', renderTabMarkdown(currentTab));
       } else if (this._includeSnapshot !== 'none' && !this._errors.length) {
         const error = ['No open tabs. The page was closed before a snapshot could be captured.'];
@@ -309,8 +442,27 @@ export class Response {
     }
 
     // Handle modal states.
-    if (tabSnapshot?.modalStates.length)
+    const dialogs = tabSnapshot?.modalStates.filter(state => state.type === 'dialog') ?? [];
+    if (marked && dialogs.length) {
+      // The message of a dialog comes from the web page. What handles the dialog is a fact from Playwright.
+      const otherStates = tabSnapshot!.modalStates.filter(state => state.type !== 'dialog');
+      const handlers = new Set(dialogs.map(state => this._context.config.skillMode ? state.clearedBy.skill : state.clearedBy.tool));
+      addSection('Modal state', dialogs.map(state => `- [${state.description}]`), undefined, undefined, true, {
+        after: [
+          ...[...handlers].map(handler => `- A dialog can be handled by ${handler}`),
+          ...(otherStates.length ? renderModalStates(this._context.config, otherStates) : []),
+        ],
+      });
+    } else if (tabSnapshot?.modalStates.length) {
       addSection('Modal state', renderModalStates(this._context.config, tabSnapshot.modalStates));
+    }
+
+    // Tell about a CAPTCHA after the tools that report the page state. An open dialog blocks the check.
+    if (tabSnapshot && !tabSnapshot.modalStates.length && this._reportsPageState) {
+      const captcha = await detectCaptcha(this._context.currentTabOrDie());
+      if (captcha)
+        addSection('CAPTCHA', renderCaptchaNote(this._context.config, captcha, { canAskHuman: this._canAskHuman }));
+    }
 
     // Handle tab snapshot and WebMCP tools.
     if (tabSnapshot && this._includeSnapshot !== 'none') {
@@ -318,18 +470,27 @@ export class Response {
       if (!snapshotToFile && tabSnapshot.ariaSnapshotJSON !== undefined) {
         if (webmcpListing?.tools.length)
           addSection('WebMCP tools', { json: webmcpToolsJSON(webmcpListing) }, 'json', 'webmcpTools');
+        this._incrementalSnapshot(snapshotTab, undefined);
         addSection('Snapshot', { json: tabSnapshot.ariaSnapshotJSON }, 'json');
       } else {
         let ariaSnapshot = tabSnapshot.ariaSnapshot;
         if (webmcpListing?.tools.length)
           ariaSnapshot = renderWebMCPToolsYaml(webmcpListing).join('\n') + '\n\n' + ariaSnapshot;
-        if (snapshotToFile) {
+        // The page has no snapshot while a dialog is open.
+        const incremental = this._incrementalSnapshot(snapshotTab, tabSnapshot.modalStates.length ? undefined : ariaSnapshot);
+        if (incremental?.kind === 'diff' && marked) {
+          addSection('Snapshot', [incremental.text], 'yaml', undefined, true, { before: [incrementalSnapshotLegend.replace(/^# /, '')] });
+        } else if (incremental?.kind === 'diff') {
+          addSection('Snapshot', [incrementalSnapshotLegend, incremental.text], 'yaml');
+        } else if (incremental?.kind === 'unchanged') {
+          addSection('Snapshot', [unchangedSnapshotMessage]);
+        } else if (snapshotToFile) {
           const suggestedFilename = this._includeSnapshotFileName === '<auto>' ? undefined : this._includeSnapshotFileName;
           const resolvedFile = await this.resolveClientOutputFile({ prefix: 'page', ext: 'yml', suggestedFilename }, 'Snapshot');
           await this._writeFile(resolvedFile, ariaSnapshot);
-          addSection('Snapshot', [resolvedFile.printableLink]);
+          addSection('Snapshot', [resolvedFile.printableLink, ...(this._untrustedMarker ? [untrustedFileNote] : [])]);
         } else {
-          addSection('Snapshot', [ariaSnapshot], 'yaml');
+          addSection('Snapshot', [ariaSnapshot], 'yaml', undefined, true);
         }
       }
     }
@@ -347,7 +508,7 @@ export class Response {
       }
     }
     if (text.length)
-      addSection('Events', text);
+      addSection('Events', text, undefined, undefined, true);
 
     const pausedDetails = this._context.debugger().pausedDetails();
     if (pausedDetails) {
@@ -361,21 +522,32 @@ export class Response {
 }
 
 export function renderTabMarkdown(tab: TabHeader): string[] {
-  const lines = [`- Page URL: ${tab.url}`];
+  const { fromPage, fromPlaywright } = renderTabParts(tab, false);
+  return [...fromPage, ...fromPlaywright];
+}
+
+// The lines about a tab in two groups: the lines with text that the web page chooses, and the facts from Playwright.
+// The server chooses the HTTP status text. With `splitStatusText` it goes to a line of its own in the first group.
+function renderTabParts(tab: TabHeader, splitStatusText: boolean): { fromPage: string[], fromPlaywright: string[] } {
+  const fromPage = [`- Page URL: ${tab.url}`];
   if (tab.title)
-    lines.push(`- Page Title: ${tab.title}`);
+    fromPage.push(`- Page Title: ${tab.title}`);
+  const fromPlaywright: string[] = [];
   if (tab.isolatedContext)
-    lines.push(`- Isolated context: ${tab.isolatedContext}`);
+    fromPlaywright.push(`- Isolated context: ${tab.isolatedContext}`);
   if (tab.crashed)
-    lines.push(`- Page status: crashed`);
+    fromPlaywright.push(`- Page status: crashed`);
   const status = tab.mainDocumentStatus;
-  if (status && (status.status < 200 || status.status >= 300))
-    lines.push(`- HTTP status: ${status.status}${status.statusText ? ' ' + status.statusText : ''}`);
+  if (status && (status.status < 200 || status.status >= 300)) {
+    if (splitStatusText && status.statusText)
+      fromPage.push(`- HTTP status text: ${status.statusText}`);
+    fromPlaywright.push(`- HTTP status: ${status.status}${!splitStatusText && status.statusText ? ' ' + status.statusText : ''}`);
+  }
   if (tab.webmcpToolCount)
-    lines.push(`- ${tab.webmcpToolCount} webmcp tool${tab.webmcpToolCount === 1 ? '' : 's'} available on the page`);
+    fromPlaywright.push(`- ${tab.webmcpToolCount} webmcp tool${tab.webmcpToolCount === 1 ? '' : 's'} available on the page`);
   if (tab.console.errors || tab.console.warnings)
-    lines.push(`- Console: ${tab.console.errors} errors, ${tab.console.warnings} warnings`);
-  return lines;
+    fromPlaywright.push(`- Console: ${tab.console.errors} errors, ${tab.console.warnings} warnings`);
+  return { fromPage, fromPlaywright };
 }
 
 export function renderTabsMarkdown(tabs: TabHeader[]): string[] {
@@ -443,6 +615,7 @@ export function parseResponse(response: CallToolResult, cwd?: string) {
   const events = sections.get('Events');
   const modalState = sections.get('Modal state');
   const paused = sections.get('Paused');
+  const captcha = sections.get('CAPTCHA');
   const codeNoFrame = code?.replace(/^```(?:js|python|java|csharp)\n/, '').replace(/\n```$/, '');
   const isError = response.isError;
   const attachments = response.content.length > 1 ? response.content.slice(1) : undefined;
@@ -474,6 +647,7 @@ export function parseResponse(response: CallToolResult, cwd?: string) {
     events,
     modalState,
     paused,
+    captcha,
     isError,
     attachments,
     text,

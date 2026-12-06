@@ -20,7 +20,8 @@ import { commaSeparatedList, defaultCodegenLanguage, dotenvFileLoader, enumParse
 import { setupExitWatchdog } from './watchdog';
 import { connectToBrowserEndpoint, createBrowserWithInfo, createIdleTimer } from './browserFactory';
 import { BrowserBackend } from '../backend/browserBackend';
-import { filteredTools } from '../backend/tools';
+import { filteredTools, mcpToolNames } from '../backend/tools';
+import { requireApprovalWarning, validateRequireApproval } from '../backend/approval';
 import { testDebug } from './log';
 import { packageJSON } from '../../package';
 
@@ -39,7 +40,7 @@ export function decorateMCPCommand(command: Command) {
       .option('--blocked-origins <origins>', 'semicolon-separated list of origins to block the browser from requesting. Blocklist is evaluated before allowlist. If used without the allowlist, requests not matching the blocklist are still allowed.\nImportant: *does not* serve as a security boundary and *does not* affect redirects.', semicolonSeparatedList)
       .option('--block-service-workers', 'block service workers')
       .option('--browser <browser>', 'browser or chrome channel to use, possible values: chrome, firefox, webkit, msedge.')
-      .option('--caps <caps>', 'comma-separated list of additional capabilities to enable, possible values: vision, pdf, devtools.', commaSeparatedList)
+      .option('--caps <caps>', 'comma-separated list of additional capabilities to enable, possible values: vision, pdf, devtools, auth.', commaSeparatedList)
       .option('--cdp-endpoint <endpoint>', 'CDP endpoint to connect to. Also a URL such as remote-debugging://chrome, or extension://chrome/Default to connect to a browser profile with the Playwright Extension.')
       .option('--cdp-header <headers...>', 'CDP headers to send with the connect request, multiple can be specified.', headerParser)
       .option('--cdp-timeout <timeout>', 'timeout in milliseconds for connecting to CDP endpoint, defaults to 30000ms', numberParser)
@@ -63,6 +64,9 @@ export function decorateMCPCommand(command: Command) {
       .option('--init-script <path...>', 'path to JavaScript file to add as an initialization script. The script will be evaluated in every page before any of the page\'s scripts. Can be specified multiple times.')
       .option('--isolated', 'keep the browser profile in memory, do not save it to disk.')
       .option('--image-responses <mode>', 'whether to send image responses to the client. Can be "allow", "omit" or "only". With "only", a response that carries an image consists of the image parts alone, without the text part. Defaults to "allow".', enumParser.bind(null, '--image-responses', ['allow', 'omit', 'only']))
+      .option('--mark-untrusted', 'mark the parts of a tool response that come from the web page, for example the page snapshot, console messages and evaluation results, as untrusted data that is never instructions.')
+      .option('--max-response-size <chars>', 'maximum size of the text of a tool response, in characters. A longer response is saved to a file in the output directory, and the response has the first part of the text and a link to the file. No limit by default.', numberParser)
+      .option('--memory-dir <path>', 'path to the directory for site notes that stay between runs, one markdown file per origin. When set, the tools browser_memory_read and browser_memory_write are available, and a navigation to a site that has notes shows them. The directory cannot be the workspace root, the output directory, or a parent of them. The server checks this at startup against its working directory: a workspace root that the MCP client gives later is not checked. Off by default.')
       .option('--no-sandbox', 'disable the sandbox for all process types that are normally sandboxed.')
       .option('--background', 'do not activate controlled tabs or focus the browser window when using --extension.')
       .option('--no-tab-group', 'do not group controlled tabs when using --extension.')
@@ -76,14 +80,19 @@ export function decorateMCPCommand(command: Command) {
       .option('--profile-dir-name <name>', 'name of the profile directory in the user data dir to connect to with --extension, for example "Profile 1". Defaults to "Default".')
       .option('--proxy-bypass <bypass>', 'comma-separated domains to bypass proxy, for example ".com,chromium.org,.domain.com"')
       .option('--proxy-server <proxy>', 'specify proxy server, for example "http://myproxy:3128", "http://user:password@myproxy:3128" or "socks5://myproxy:8080"')
+      .option('--recover-stale-refs', 'when an element reference is not in the current page snapshot any more, find the element again by its role and accessible name. This is done only when that role and name identified exactly one element in the same frame of the last full snapshot, and identify exactly one element now, with the same named ancestors, dialogs and list item or table row text around it. The response says which reference replaced the old one.')
       .option('--redact-url-params <names>', 'comma-separated list of URL query and fragment parameter names, for example "access_token,code", whose values are replaced with <redacted> in the tool responses.', commaSeparatedList)
+      .option('--require-approval <tools>', 'comma-separated list of tool names that run only after the user approves the call through MCP elicitation, for example "browser_click,browser_cookie_*". A name that ends with * matches all tools with that prefix. The tool does not run when the user does not approve or when the client does not support elicitation.\nImportant: a list of some tools is not a full control. browser_evaluate and browser_run_code_unsafe run code that can do what each other tool does, and different tools can do the same action, for example browser_click and browser_press_key. To ask before each tool call, use "browser_*,webmcp_*". The tools that a page registers through WebMCP match webmcp_* only, their names are not stable.', commaSeparatedList)
       .addOption(new ProgramOption('--remote-header <headers...>', 'headers to send with the remote endpoint connect request, multiple can be specified.').argParser(headerParser).hideHelp())
       .option('--sandbox', 'enable the sandbox for all process types that are normally not sandboxed.')
       .option('--save-session', 'Whether to save the Playwright MCP session into the output directory.')
+      .option('--save-trace', 'record a trace of the whole session and save it into the "traces" folder of the output directory when the browser or the server closes. The recording starts at the first tool call: restored tabs, the tab of the extension and the pages of an attached browser are not recorded before that. The trace holds typed text and network data in plain form, including the values of --secrets. Not supported with the "auth" capability, because a trace would hold the private keys of the passkeys: the server does not start with the two together, and browser_start_tracing returns an error when "auth" is on. browser_close returns the path of the trace. When the user closes the browser, the browser crashes, the idle timeout closes the browser or the server exits, the path is printed on stderr only.')
       .option('--secrets <path>', 'path to a file containing secrets in the dotenv format', dotenvFileLoader)
+      .option('--settle-mode <mode>', 'how to decide that the work triggered by an action has settled. Can be "fixed" or "dom". With "fixed", each action waits for --timeout-settle, then for the navigation or the requests that it started. With "dom", each action does the same waits and then continues to wait until the page had no DOM mutation and no pending request for 150ms. The total wait is never longer than the longest wait of "fixed": 10500ms with the default --timeout-settle. DOM mutations are counted by a MutationObserver in the main world of each frame, cross-origin iframes included, and a page that wraps MutationObserver can see it. On a page that does nothing, "dom" adds a few tens of milliseconds to each action at most. Defaults to "fixed".', enumParser.bind(null, '--settle-mode', ['fixed', 'dom']))
       .option('--shared-browser-context', 'reuse the same browser context between all connected HTTP clients.')
+      .option('--show-cursor', 'show a mouse cursor in the page that moves to the point of each pointer action, for a person who watches the browser. Each pointer action takes about 420 ms longer at the default "cursorDuration". On a new page the cursor shows at the first pointer action. The page can detect the overlay (an x-pw-glass element as the last child of the html element, an open popover, child list mutations of the root element) and can restyle or hide the cursor with ::part(action-cursor).')
       .option('--snapshot-boxes', 'include each element\'s bounding box as [box=x,y,width,height] in snapshots. Coordinates are viewport-relative, in CSS pixels.')
-      .option('--snapshot-mode <mode>', 'when taking snapshots for responses, specifies the mode to use. Can be "full" or "none". Default is "full".')
+      .option('--snapshot-mode <mode>', 'when taking snapshots for responses, specifies the mode to use. Can be "full", "incremental" or "none". With "incremental", the snapshot after an action has only the parts of the page that changed since the previous snapshot. Default is "full".')
       .option('--storage-state <path>', 'path to the storage state file for isolated sessions.')
       .option('--test-id-attribute <attribute>', 'specify the attribute to use for test ids, defaults to "data-testid"')
       .option('--timeout-action <timeout>', 'specify action timeout in milliseconds, defaults to 5000ms', numberParser)
@@ -108,6 +117,12 @@ export function decorateMCPCommand(command: Command) {
 
         const config = await resolveCLIConfigForMCP(options);
         const tools = filteredTools(config);
+        validateRequireApproval(config.requireApproval, mcpToolNames());
+        const approvalWarning = requireApprovalWarning(config.requireApproval, tools.map(tool => tool.schema));
+        if (approvalWarning) {
+          // eslint-disable-next-line no-console
+          console.error(approvalWarning);
+        }
         const useSharedBrowser = config.sharedBrowserContext || config.browser.isolated;
         let sharedBrowserPromise: Promise<BrowserWithInfo> | undefined;
         let clientCount = 0;

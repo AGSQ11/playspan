@@ -37,7 +37,7 @@ const console = defineTabTool({
     if (messages.length !== count.total)
       header.push(`Returning ${messages.length} messages for level "${params.level}"`);
     const text = [...header, '', ...messages.map(message => message.toString())].join('\n');
-    await response.addResult('Console', text, { prefix: 'console', ext: 'log', suggestedFilename: params.filename });
+    await response.addResult('Console', text, { prefix: 'console', ext: 'log', suggestedFilename: params.filename }, { untrusted: true });
   },
 });
 

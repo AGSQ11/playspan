@@ -91,7 +91,7 @@ const runCode = defineTabTool({
         await Promise.race([iifePromise, __end__]);
         const result = await __end__;
         if (typeof result === 'string')
-          response.addTextResult(result);
+          response.addTextResult(response.markUntrusted(result));
       });
     } finally {
       unsubscribe();

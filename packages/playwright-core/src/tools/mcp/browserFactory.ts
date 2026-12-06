@@ -86,6 +86,7 @@ async function createBrowser(config: FullConfig, clientInfo: ClientInfo, cliOpti
       closeTabsOnDisconnect: config.closeTabsOnDisconnect,
       headers: config.browser.cdpHeaders,
       timeout: config.browser.cdpTimeout,
+      artifactsDir: config.saveTrace ? await computeTracesDir(config, clientInfo) : undefined,
     });
     ownership = 'attached';
   } else {

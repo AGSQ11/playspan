@@ -89,9 +89,9 @@ const evaluate = defineTabTool({
           customInspect: false,
         });
       }
-      await response.addResult('Evaluation result', text, { prefix: 'result', ext, suggestedFilename: params.filename });
+      await response.addResult('Evaluation result', text, { prefix: 'result', ext, suggestedFilename: params.filename }, { untrusted: true });
     }).catch(e => {
-      response.addError(e instanceof Error ? e.message : String(e));
+      response.addError(response.markUntrusted(e instanceof Error ? e.message : String(e)));
     });
   },
 });

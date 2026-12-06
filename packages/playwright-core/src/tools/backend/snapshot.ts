@@ -185,6 +185,7 @@ const generateLocator = defineTabTool({
   handle: async (tab, params, response) => {
     const { resolved } = await tab.targetLocator(params);
     response.addTextResult(resolved);
+    response.addUntrustedNote('code');
   },
 });
 

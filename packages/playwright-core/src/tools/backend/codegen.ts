@@ -70,8 +70,11 @@ export function substituteSecrets(lines: string[], language: CodegenLanguage, se
     return lines;
   return lines.map(line => {
     for (const name of secretNames) {
-      for (const quote of [`'`, `"`])
+      for (const quote of [`'`, `"`]) {
         line = line.replaceAll(`${quote}SECRET_${name}${quote}`, secretCode(language, name));
+        // A one-time password is computed from the secret, totp() stands for an RFC 6238 implementation.
+        line = line.replaceAll(`${quote}TOTP_OF_SECRET_${name}${quote}`, `totp(${secretCode(language, name)})`);
+      }
     }
     return line;
   });

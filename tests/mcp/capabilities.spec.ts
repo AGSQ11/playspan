@@ -19,11 +19,13 @@ import { test, expect } from './fixtures';
 test('test snapshot tool list', async ({ client }) => {
   const { tools } = await client.listTools();
   expect(new Set(tools.map(t => t.name))).toEqual(new Set([
+    'browser_ask_human',
     'browser_click',
     'browser_console_messages',
     'browser_drag',
     'browser_drop',
     'browser_evaluate',
+    'browser_extract_content',
     'browser_file_upload',
     'browser_fill_form',
     'browser_find',
@@ -54,6 +56,22 @@ test('test capabilities (pdf)', async ({ startClient }) => {
   const { tools } = await client.listTools();
   const toolNames = tools.map(t => t.name);
   expect(toolNames).toContain('browser_pdf_save');
+});
+
+test('test capabilities (auth)', async ({ startClient }) => {
+  const { client } = await startClient({
+    args: ['--caps=auth'],
+  });
+  const { tools } = await client.listTools();
+  const toolNames = tools.map(t => t.name);
+  expect(toolNames).toEqual(expect.arrayContaining([
+    'browser_totp_fill',
+    'browser_credentials_install',
+    'browser_credentials_create',
+    'browser_credentials_get',
+    'browser_credentials_export',
+    'browser_credentials_delete',
+  ]));
 });
 
 test('test capabilities (vision)', { annotation: { type: 'issue', description: 'https://github.com/microsoft/playwright-mcp/issues/1816' } }, async ({ startClient }) => {
