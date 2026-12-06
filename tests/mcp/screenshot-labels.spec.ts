@@ -97,6 +97,33 @@ test('browser_take_screenshot (labels) draws a box on the element', async ({ cli
   expect(labeled.pixel(400, 300)).toEqual([255, 255, 255]);
 });
 
+test('browser_take_screenshot (labels) draws a box on the element when the root element has a zoom', async ({ client, server }) => {
+  server.setContent('/', `
+    <html style="zoom: 1.5">
+      <body style="margin: 0; background: white">
+        <button style="position: absolute; left: 100px; top: 50px; width: 200px; height: 40px; border: none; background: white">Buy</button>
+      </body>
+    </html>
+  `, 'text/html');
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+
+  // The button is at 150,75 in the viewport, with a size of 300x60.
+  const plain = await takeScreenshot(client);
+  expect(plain.pixel(150, 105)).toEqual([255, 255, 255]);
+
+  const labeled = await takeScreenshot(client, { labels: true });
+  // The four sides of the box.
+  expect(labeled.pixel(150, 105)).toEqual(firstLabelColor);
+  expect(labeled.pixel(449, 105)).toEqual(firstLabelColor);
+  expect(labeled.pixel(300, 75)).toEqual(firstLabelColor);
+  expect(labeled.pixel(300, 134)).toEqual(firstLabelColor);
+  // The ref is above the top left corner of the box.
+  expect(labeled.pixel(151, 64)).toEqual(firstLabelColor);
+  // No box at the place that the element has without the zoom, and nothing outside of the box.
+  expect(labeled.pixel(100, 60)).toEqual([255, 255, 255]);
+  expect(labeled.pixel(600, 400)).toEqual([255, 255, 255]);
+});
+
 test('browser_take_screenshot (labels) draws on a page that blocks inline styles', async ({ client, server }) => {
   server.setRoute('/', (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Security-Policy': `default-src 'none'` });
