@@ -19,7 +19,7 @@ import path from 'path';
 import os from 'os';
 
 import dotenv from 'dotenv';
-import { isSystemDirectory } from '@utils/fileUtils';
+import { isPathInside, isSystemDirectory } from '@utils/fileUtils';
 import { proxySettingsFromString } from '@utils/network';
 import { playwright } from '../../inprocess';
 import { configFromIniFile } from './configIni';
@@ -160,7 +160,7 @@ export async function resolveCLIConfigForMCP(cliOptions: CLIOptions, env?: NodeJ
     browser.launchOptions.headless = os.platform() === 'linux' && !process.env.DISPLAY;
 
   validateOutputDir(result.outputDir);
-  validateMemoryDir(result.memoryDir);
+  validateMemoryDir(result, false);
   validateSaveTrace(result);
   validateCursorDuration(result);
 
@@ -174,11 +174,37 @@ function validateOutputDir(outputDir: string | undefined) {
     throw new Error(`--output-dir cannot point to a system directory: ${path.resolve(outputDir)}.`);
 }
 
-function validateMemoryDir(memoryDir: string | undefined) {
+function validateMemoryDir(config: MergedConfig, skillMode: boolean) {
+  const memoryDir = config.memoryDir;
   if (!memoryDir)
     return;
   if (isSystemDirectory(memoryDir))
     throw new Error(`--memory-dir cannot point to a system directory: ${path.resolve(memoryDir)}.`);
+  // The file parameters of the other tools refuse each path in the memory directory. When the workspace
+  // or the output directory is in it, these tools can not read or write a file at all.
+  // The workspace root of an MCP client with roots is not known here, the working directory stands in for it.
+  const realMemoryDir = realPathOrResolved(memoryDir);
+  const workspaceDir = process.cwd();
+  if (isPathInside(realMemoryDir, realPathOrResolved(workspaceDir)))
+    throw new Error(`--memory-dir cannot be the workspace root or a parent directory of it: ${path.resolve(memoryDir)} has the workspace root ${workspaceDir}. Use a directory of its own, for example ${path.join(workspaceDir, '.playwright-memory')}.`);
+  const outputDir = config.outputDir ? path.resolve(config.outputDir) : path.join(workspaceDir, skillMode ? '.playwright-cli' : '.playwright-mcp');
+  if (isPathInside(realMemoryDir, realPathOrResolved(outputDir)))
+    throw new Error(`--memory-dir cannot be the output directory or a parent directory of it: ${path.resolve(memoryDir)} has the output directory ${outputDir}. Use a directory of its own.`);
+}
+
+// The real path of the longest part of the path that exists, with the rest of the path after it.
+function realPathOrResolved(file: string): string {
+  const resolved = path.resolve(file);
+  const tail: string[] = [];
+  for (let current = resolved; ; current = path.dirname(current)) {
+    try {
+      return path.join(fs.realpathSync(current), ...tail);
+    } catch {
+    }
+    if (path.dirname(current) === current)
+      return resolved;
+    tail.unshift(path.basename(current));
+  }
 }
 
 function validateSaveTrace(config: MergedConfig) {
@@ -246,7 +272,7 @@ export async function resolveCLIConfigForCLI(daemonProfilesDir: string, sessionN
   const browser = await validateBrowserConfig(result.browser);
 
   validateOutputDir(result.outputDir);
-  validateMemoryDir(result.memoryDir);
+  validateMemoryDir(result, true);
   validateSaveTrace(result);
   validateCursorDuration(result);
 

@@ -707,3 +707,30 @@ test('--memory-dir cannot be a system directory', async () => {
   test.skip(process.platform === 'win32', 'Uses the root directory');
   await expect(coreTools.resolveCLIConfigForMCP({ memoryDir: '/' }, {})).rejects.toThrow(/--memory-dir cannot point to a system directory/);
 });
+
+test('--memory-dir cannot be the workspace root, the output directory, or a parent of them', async ({}, testInfo) => {
+  // The server refuses each path in the memory directory for the file parameters of the other tools.
+  const workspace = process.cwd();
+  const outputDir = testInfo.outputPath('output');
+  await fs.promises.mkdir(outputDir, { recursive: true });
+  const workspaceError = /--memory-dir cannot be the workspace root or a parent directory of it/;
+  const outputError = /--memory-dir cannot be the output directory or a parent directory of it/;
+
+  await expect(coreTools.resolveCLIConfigForMCP({ memoryDir: workspace }, {})).rejects.toThrow(workspaceError);
+  // The parent of the workspace can be a system directory, which has an error of its own.
+  await expect(coreTools.resolveCLIConfigForMCP({ memoryDir: path.dirname(workspace) }, {})).rejects.toThrow(/--memory-dir cannot (be the workspace root or a parent directory of it|point to a system directory)/);
+  await expect(coreTools.resolveCLIConfigForMCP({ memoryDir: path.join(workspace, '.playwright-mcp') }, {})).rejects.toThrow(outputError);
+  await expect(coreTools.resolveCLIConfigForMCP({ memoryDir: outputDir, outputDir }, {})).rejects.toThrow(outputError);
+  await expect(coreTools.resolveCLIConfigForMCP({ memoryDir: path.dirname(outputDir), outputDir }, {})).rejects.toThrow(outputError);
+
+  // A directory of its own is accepted, also inside the workspace or the output directory.
+  const config = await coreTools.resolveCLIConfigForMCP({ memoryDir: path.join(outputDir, 'memory'), outputDir }, {});
+  expect(config.memoryDir).toBe(path.join(outputDir, 'memory'));
+});
+
+test('--memory-dir that has the workspace root stops the server at startup', async ({ startClient }, testInfo) => {
+  const cwd = testInfo.outputPath('workspace');
+  await fs.promises.mkdir(cwd, { recursive: true });
+  const error = await startClient({ args: ['--memory-dir', testInfo.outputPath()], cwd }).catch(e => e);
+  expect(error).toBeInstanceOf(Error);
+});
