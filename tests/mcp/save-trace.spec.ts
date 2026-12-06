@@ -316,3 +316,30 @@ test('--save-trace is not supported with --shared-browser-context', async () => 
 test('--save-trace is not supported with a remote browser endpoint', async () => {
   await expect(resolveCLIConfigForMCP({ saveTrace: true, endpoint: 'ws://localhost:1234' }, {})).rejects.toThrow('--save-trace is not supported with a remote browser endpoint.');
 });
+
+test('--save-trace saves the trace with --max-response-size', async ({ startClient, server }, testInfo) => {
+  const outputDir = testInfo.outputPath('output');
+  const { client, stderr } = await startClient({ args: ['--save-trace', '--max-response-size=300', '--output-max-size=20000', `--output-dir=${outputDir}`] });
+  // Each response is longer than the limit, so each one writes a file with the full response.
+  for (let i = 0; i < 6; i++) {
+    server.setContent(`/page${i}`, `<title>Page ${i} ${'with a long title '.repeat(30)}</title><body>Hello, world! ${'Text of the page. '.repeat(200)}</body>`, 'text/html');
+    const response = await client.callTool({ name: 'browser_navigate', arguments: { url: `${server.PREFIX}/page${i}` } });
+    expect((response.content as { type: string, text: string }[])[0].text).toMatch(/\n### Response truncated\n[^]*- \[Full response\]\(output[\\/]full-response-[^)]+\.md\)/);
+  }
+
+  // The response of the close has the links to the trace, they stay when the response is cut.
+  const closed = await client.callTool({ name: 'browser_close' });
+  const closedText = (closed.content as { type: string, text: string }[])[0].text;
+  const fullText = closedText.includes('### Response truncated')
+    ? await fs.promises.readFile(testInfo.outputPath(closedText.match(/- \[Full response\]\(([^)]+)\)/)![1]), 'utf-8')
+    : closedText;
+  expect(fullText).toMatch(/- \[Trace\]\(.*traces[\\/]trace-\d+\.trace\)/);
+
+  // The files of the full responses are not in the trace, and the budget did not delete the trace.
+  const [traceFile] = await traceFiles(outputDir);
+  expect(savedTraces(stderr())).toEqual([traceFile]);
+  expect((await fs.promises.readdir(path.join(outputDir, 'traces'))).filter(file => file.startsWith('full-response'))).toEqual([]);
+  const actions = traceActions(traceFile);
+  for (let i = 0; i < 6; i++)
+    expect(actions).toContain(`/page${i}`);
+});

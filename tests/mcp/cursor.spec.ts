@@ -537,3 +537,41 @@ test('cursorDuration that is not a number is an error', async ({}, testInfo) => 
   await fs.promises.writeFile(iniFile, 'showCursor = true\ncursorDuration = fast\n');
   await expect(resolveCLIConfigForMCP({ config: iniFile }, {})).rejects.toThrow(/cursorDuration/);
 });
+
+test('--show-cursor puts the cursor at the click point with --settle-mode=dom', async ({ startClient, server }) => {
+  // The click starts an update that ends after 600ms. The move of the cursor is not a change of the page.
+  server.setContent('/', `
+    ${buttonPage}
+    <div id="status"></div>
+    <script>
+      document.getElementById('target').addEventListener('click', () => {
+        let step = 0;
+        const timer = setInterval(() => {
+          const status = document.getElementById('status');
+          if (++step < 12) {
+            status.textContent = 'Loading ' + step;
+            return;
+          }
+          clearInterval(timer);
+          status.innerHTML = '<h1>Loaded</h1>';
+        }, 50);
+      });
+    </script>
+  `, 'text/html');
+  const { client } = await startClient({ args: ['--show-cursor', '--settle-mode=dom'] });
+  await navigate(client, server.PREFIX);
+
+  const start = Date.now();
+  expect(await client.callTool({
+    name: 'browser_click',
+    arguments: { element: 'Target', target: await refOf(client, 'Target') },
+  })).toHaveResponse({
+    snapshot: expect.stringContaining(`- heading "Loaded" [level=1]`),
+  });
+  // The cursor stays in the page and does not keep the settle wait open until its cap.
+  expect(Date.now() - start).toBeLessThan(4000);
+
+  const [click] = await events(client, 'click');
+  expectNear(click, buttonCenter);
+  expectNear(await cursorPoint(client), click);
+});

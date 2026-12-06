@@ -693,3 +693,47 @@ test('gated tool reports a recovered stale ref one time, and not after a refusal
   })).text;
   expect(text.split('Ref e3 was not in the current page snapshot.')).toHaveLength(2);
 });
+
+test('pattern browser_* gates the tools for content, site notes and credentials, and not browser_ask_human', async ({ startClient, server }, testInfo) => {
+  const secretsFile = testInfo.outputPath('secrets.env');
+  await fs.promises.writeFile(secretsFile, 'TOTP_SEED=JBSWY3DPEHPK3PXP');
+  const memoryDir = testInfo.outputPath('memory');
+  const outputDir = testInfo.outputPath('output');
+  const requests: string[] = [];
+  let approve = true;
+  const { client } = await startClient({
+    args: ['--require-approval=browser_*,webmcp_*', '--caps=auth', `--secrets=${secretsFile}`, `--memory-dir=${memoryDir}`, `--output-dir=${outputDir}`],
+    elicitation: params => {
+      requests.push(params.message.split('\n')[0]);
+      if (params.message.startsWith('Approve the tool call'))
+        return { action: approve ? 'accept' : 'decline' };
+      return { action: 'accept', content: { answer: 'Answer of the user' } };
+    },
+  });
+  server.setContent('/', `<title>Title</title><main><p>Text of the page</p><input aria-label="Code"></main>`, 'text/html');
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+  expect(requests).toEqual(['Approve the tool call "browser_navigate"?']);
+
+  approve = false;
+  const gated = [
+    { name: 'browser_extract_content', arguments: {} },
+    { name: 'browser_memory_write', arguments: { text: '- A note' } },
+    { name: 'browser_totp_fill', arguments: { element: 'Code', target: 'e3', secret: 'TOTP_SEED' } },
+    { name: 'browser_credentials_export', arguments: {} },
+  ];
+  for (const tool of gated) {
+    requests.length = 0;
+    expect(await client.callTool(tool), tool.name).toHaveTextResponse(`### Error\nTool "${tool.name}" was not run. It requires approval from the user (--require-approval), and the user declined the request.`);
+    expect(requests, tool.name).toEqual([`Approve the tool call "${tool.name}"?`]);
+  }
+  // No tool did its work.
+  expect(await fs.promises.readdir(memoryDir).catch(() => [])).toEqual([]);
+  expect((await fs.promises.readdir(outputDir).catch(() => [])).filter(file => file.startsWith('credentials'))).toEqual([]);
+
+  // The question to the user is not a second request for approval.
+  requests.length = 0;
+  expect(await client.callTool({ name: 'browser_ask_human', arguments: { question: 'Continue?' } })).toHaveResponse({
+    result: 'The user answered: Answer of the user',
+  });
+  expect(requests).toEqual([expect.stringContaining('This question comes from the AI agent')]);
+});

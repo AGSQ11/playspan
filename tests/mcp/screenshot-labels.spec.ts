@@ -339,3 +339,37 @@ test('browser_take_screenshot (labels with element should error)', async ({ clie
     isError: true,
   });
 });
+
+test('browser_take_screenshot (labels) shows the labels and hides the cursor with --show-cursor', async ({ startClient, server }) => {
+  server.setContent('/', `
+    <body style="margin: 0; background: white">
+      <button style="position: absolute; left: 100px; top: 50px; width: 200px; height: 40px; border: none; background: white; color: white">Buy</button>
+    </body>
+  `, 'text/html');
+  const images: Buffer[] = [];
+  for (const args of [['--show-cursor'], []]) {
+    const { client } = await startClient({ args, config: { browser: { contextOptions: { viewport: { width: 800, height: 600 } } } } });
+    await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+    // The click puts the cursor in the middle of the button.
+    expect(await client.callTool({ name: 'browser_click', arguments: { element: 'Buy', target: 'button' } })).toHaveResponse({ isError: undefined });
+    if (args.length) {
+      const cursor = parseResponse(await client.callTool({
+        name: 'browser_evaluate',
+        arguments: { function: `() => document.querySelector('x-pw-glass')?.shadowRoot?.querySelector('x-pw-action-cursor')?.style.visibility` },
+      })).result;
+      expect(cursor).toBe('"visible"');
+    }
+
+    const labeled = await takeScreenshot(client, { labels: true });
+    expect(labelLines(labeled.result)).toEqual([expect.stringMatching(/^- e\d+ — button "Buy"$/)]);
+    // The box of the label.
+    expect(labeled.pixel(100, 70)).toEqual(firstLabelColor);
+    expect(labeled.pixel(200, 89)).toEqual(firstLabelColor);
+    // The place of the cursor, inside the box.
+    expect(labeled.pixel(203, 73)).toEqual([255, 255, 255]);
+    images.push(labeled.image.data);
+    await client.close();
+  }
+  // The screenshot is the same with and without the cursor in the page.
+  expect(images[0].equals(images[1])).toBe(true);
+});

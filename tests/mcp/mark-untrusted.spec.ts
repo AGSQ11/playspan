@@ -570,3 +570,24 @@ test('should not mark the content of the other tools by default', async ({ start
   expect(await callForText(client, { name: 'browser_take_screenshot', arguments: { labels: true } })).not.toContain('UNTRUSTED');
   expect(await callForText(client, { name: 'browser_memory_read' })).toBe(`### Result\nSite memory for ${server.PREFIX}\n${memoryLabel}\n> - Note about the site`);
 });
+
+test('should mark the incremental snapshot with --mark-untrusted and --recover-stale-refs', async ({ startClient, server }) => {
+  server.setContent('/', `
+    <title>Title</title>
+    <ul>${Array.from({ length: 20 }, (_, i) => `<li>Item ${i}</li>`).join('')}</ul>
+    <script>
+      document.addEventListener('keydown', () => {
+        const item = document.createElement('li');
+        item.textContent = 'New item from the page';
+        document.querySelector('ul').appendChild(item);
+      });
+    </script>
+  `, 'text/html');
+  const { client } = await startClient({ args: ['--mark-untrusted', '--snapshot-mode=incremental', '--recover-stale-refs'] });
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+
+  const text = await callForText(client, { name: 'browser_press_key', arguments: { key: 'Enter' } });
+  const { content, before } = untrustedBlock(text, 'Snapshot');
+  expect(before).toBe('Incremental snapshot: only the changes since the previous snapshot of this page. Nodes that are not listed did not change, their refs still work.');
+  expect(content).toMatch(/^```yaml\n[^]*- <added> listitem \[ref=e\d+\]: New item from the page\n```$/);
+});

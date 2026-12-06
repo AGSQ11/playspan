@@ -469,3 +469,56 @@ test('should respect snapshot.mode=incremental in the config file', async ({ sta
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+test('should send an incremental snapshot with --recover-stale-refs', async ({ startClient, server }) => {
+  server.setContent('/', listPage(`
+    const item = document.createElement('li');
+    item.textContent = 'New item';
+    document.querySelector('ul').appendChild(item);
+  `), 'text/html');
+  // The recovery of stale refs takes the snapshot in a different way, the changes are the same.
+  const { client } = await startClient({ args: ['--snapshot-mode=incremental', '--recover-stale-refs'] });
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+
+  expect(await client.callTool(pressEnter)).toHaveResponse({
+    inlineSnapshot: expect.stringMatching(new RegExp(`^${escapeRegExp(legend)}
+- generic.* \\[ref=e1\\]:
+  - list \\[ref=e2\\]:
+    - <added> listitem \\[ref=e24\\]: New item$`)),
+  });
+  expect(await client.callTool(pressEnter)).toHaveResponse({
+    inlineSnapshot: expect.stringContaining(`- <added> listitem [ref=e25]: New item`),
+  });
+});
+
+test('should recover a stale ref of a node that is not in the incremental snapshot', async ({ startClient, server }) => {
+  // The first key press adds an item. The second one puts a new button in the place of the button.
+  server.setContent('/', listPage(`
+    if (!window.pressed) {
+      window.pressed = true;
+      const item = document.createElement('li');
+      item.textContent = 'New item';
+      document.querySelector('ul').appendChild(item);
+      return;
+    }
+    const button = document.createElement('button');
+    button.textContent = 'Action';
+    button.onclick = () => document.title = 'Clicked the new button';
+    document.querySelector('button').replaceWith(button);
+  `), 'text/html');
+  const { client } = await startClient({ args: ['--snapshot-mode=incremental', '--recover-stale-refs'] });
+  const first = await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+  const ref = parseResponse(first, test.info().outputPath()).snapshot.match(/button "Action" \[ref=(e\d+)\]/)![1];
+
+  // The response of the first key press has only the new item. The button of the full snapshot is known for the recovery.
+  expect(await client.callTool(pressEnter)).toHaveResponse({
+    inlineSnapshot: expect.not.stringContaining('button "Action"'),
+  });
+  await client.callTool({ name: 'browser_evaluate', arguments: { function: `() => document.dispatchEvent(new KeyboardEvent('keydown'))` } });
+
+  const response = await client.callTool({ name: 'browser_click', arguments: { element: 'Action', target: ref } });
+  expect(parseResponse(response).text).toContain(`- Ref ${ref} was not in the current page snapshot. The action used ref `);
+  expect(response).toHaveResponse({
+    page: expect.stringContaining('Clicked the new button'),
+  });
+});
