@@ -660,3 +660,36 @@ test('gate on webmcp_* applies to a WebMCP tool that is called by its name', () 
   expect(tools.requiresApproval(['webmcp_search'], 'browser_webmcp_call', { name: 'buy now' })).toBe(false);
   expect(tools.requiresApproval(['webmcp_*'], 'browser_webmcp_list', {})).toBe(false);
 });
+
+test('gated tool reports a recovered stale ref one time, and not after a refusal', async ({ startClient, server }) => {
+  let action: 'accept' | 'decline' = 'decline';
+  const { client } = await startClient({
+    args: ['--require-approval=browser_click', '--recover-stale-refs'],
+    elicitation: () => ({ action }),
+  });
+  server.setContent('/', `
+    <title>Title</title>
+    <div id=form><button>Submit</button></div>
+    <script>
+      function render() {
+        document.getElementById('form').innerHTML = '<button>Submit</button>';
+      }
+    </script>
+  `, 'text/html');
+  await client.callTool({ name: 'browser_navigate', arguments: { url: server.PREFIX } });
+  await client.callTool({ name: 'browser_evaluate', arguments: { function: '() => render()' } });
+
+  // The check of the target for the request matches the stale ref again. The tool did not run, so there is no note.
+  expect(await client.callTool({
+    name: 'browser_click',
+    arguments: { element: 'Submit', target: 'e3' },
+  })).toHaveTextResponse(`### Error\nTool "browser_click" was not run. It requires approval from the user (--require-approval), and the user declined the request.`);
+  expect(parseResponse(await client.callTool({ name: 'browser_find', arguments: { text: 'Submit' } })).text).not.toContain('Ref e3');
+
+  action = 'accept';
+  const text = parseResponse(await client.callTool({
+    name: 'browser_click',
+    arguments: { element: 'Submit', target: 'e3' },
+  })).text;
+  expect(text.split('Ref e3 was not in the current page snapshot.')).toHaveLength(2);
+});

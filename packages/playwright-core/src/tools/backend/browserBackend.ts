@@ -133,6 +133,8 @@ export class BrowserBackend extends EventEmitter<{ disconnected: [], dynamictool
     // The ask tool is the way to reach the user, a gate on it only asks the user twice.
     if (name !== askHumanToolName && requiresApproval(context.config.requireApproval, name, parsedArguments)) {
       const refusal = await requestApproval(context, { toolName: name, toolArgs: parsedArguments, hasElementTargets: !!tool }, client, signal);
+      // The check of the target can match a stale ref again. The tool makes its own note when it runs.
+      context.takeRecoveredRefNotes();
       if (refusal) {
         const refusalResult = formatError(refusal.fromPage ? response.markUntrusted(refusal.message) : refusal.message);
         this._sessionLog?.logResponse(name, parsedArguments, refusalResult);
