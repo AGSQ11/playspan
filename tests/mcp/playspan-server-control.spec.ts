@@ -117,8 +117,11 @@ test('keeps private input out of every agent result and suspends other viewers',
   const stored = await fs.promises.readdir(playspan.dataDir, { recursive: true });
   for (const file of stored) {
     const full = `${playspan.dataDir}/${file}`;
-    if (fs.statSync(full).isFile() && !full.includes('/user-data/'))
-      expect(fs.readFileSync(full, 'utf8')).not.toContain(secret);
+    // The browser profile is the browser's own storage; everything PlaySpan writes is checked. Browser lock files
+    // come and go while the browser runs, so a file that vanished is skipped.
+    if (full.includes('/user-data/') || !fs.lstatSync(full, { throwIfNoEntry: false })?.isFile())
+      continue;
+    expect(fs.readFileSync(full, 'utf8')).not.toContain(secret);
   }
 });
 

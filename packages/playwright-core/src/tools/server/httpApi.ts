@@ -19,7 +19,7 @@ import fs from 'fs';
 import * as z from 'zod';
 
 import { ownerKey } from './auth';
-import { engineDetection } from './browserLauncher';
+import { engineDetection, engineLaunchFailure } from './browserLauncher';
 import { PlaySpanError, toPlaySpanError } from './errors';
 import {
   clearProfileRequestSchema,
@@ -95,8 +95,15 @@ async function readJson<T>(request: http.IncomingMessage, schema: z.ZodType<T>):
 }
 
 export function serverInfo(context: ApiContext): ServerInfo {
-  const engines = context.config.engines.map(engine => engineDetection(engine));
-  const issues = engines.filter(engine => !engine.installed).map(engine => ({ code: 'browser_missing', message: engine.reason ?? `${engine.name} is not installed` }));
+  const engines = context.config.engines.map(engine => {
+    const detected = engineDetection(engine);
+    const failure = detected.installed ? engineLaunchFailure(engine) : undefined;
+    return failure ? { ...detected, reason: `Installed, but ${failure}` } : detected;
+  });
+  const issues = [
+    ...engines.filter(engine => !engine.installed).map(engine => ({ code: 'browser_missing', message: engine.reason ?? `${engine.name} is not installed` })),
+    ...engines.filter(engine => engine.installed && engine.reason).map(engine => ({ code: 'launch_failed', message: `${engine.name}: ${engine.reason}` })),
+  ];
   const active = context.sessions.activeCount();
   return {
     protocol: { name: protocolName, current: protocolVersion, supported: supportedProtocolVersions },

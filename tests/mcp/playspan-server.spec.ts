@@ -140,10 +140,12 @@ test('ends an idle session', async ({ startPlaySpan }) => {
 test('reports sessions of an earlier run as ended by the restart', async ({ startPlaySpan }) => {
   const first = await startPlaySpan();
   const session = await first.createSession();
-  // A killed worker leaves its session folder behind; the next start reports and removes it.
-  await fs.promises.cp(path.join(first.dataDir, 'sessions', session.id), path.join(first.dataDir, 'sessions-copy'), { recursive: true });
+  // A killed worker leaves its session folder behind; the next start reports and removes it. Only the session record
+  // matters here (copying a live profile races with the browser's own writes).
+  const record = await fs.promises.readFile(path.join(first.dataDir, 'sessions', session.id, 'session.json'));
   await first.handle.close();
-  await fs.promises.cp(path.join(first.dataDir, 'sessions-copy'), path.join(first.dataDir, 'sessions', session.id), { recursive: true });
+  await fs.promises.mkdir(path.join(first.dataDir, 'sessions', session.id), { recursive: true });
+  await fs.promises.writeFile(path.join(first.dataDir, 'sessions', session.id, 'session.json'), record);
   const second = await startPlaySpan({ dataDir: first.dataDir });
   const result = await second.call('GET', `/v1/sessions/${session.id}`);
   expect(result.body.endReason).toBe('worker_restarted');

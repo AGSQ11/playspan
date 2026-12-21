@@ -40,7 +40,7 @@ export async function launchSessionContext(config: PlaySpanServerConfig, options
   await fs.promises.mkdir(options.userDataDir, { recursive: true, mode: 0o700 });
   const browserType = playwright[options.engine];
   try {
-    return await browserType.launchPersistentContext(options.userDataDir, {
+    const context = await browserType.launchPersistentContext(options.userDataDir, {
       headless: config.headless,
       viewport: options.viewport,
       acceptDownloads: true,
@@ -50,14 +50,29 @@ export async function launchSessionContext(config: PlaySpanServerConfig, options
       handleSIGHUP: false,
       ...(options.engine === 'chromium' ? { chromiumSandbox: config.chromiumSandbox } : {}),
     });
+    engineLaunchFailures.delete(options.engine);
+    return context;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (/Executable doesn't exist/.test(message))
       throw new PlaySpanError('browser_missing', `The ${options.engine} browser is not installed on the worker`, { cause: error });
+    if (/error while loading shared libraries|Host system is missing dependencies|missing dependencies/i.test(message)) {
+      engineLaunchFailures.set(options.engine, 'system libraries are missing');
+      throw new PlaySpanError('backend_unavailable', `The ${options.engine} browser cannot start: system libraries are missing. Run "npx playwright install-deps ${options.engine}" as root on the worker.`, { cause: error });
+    }
     if (/sandbox/i.test(message) && options.engine === 'chromium' && config.chromiumSandbox)
       throw new PlaySpanError('backend_unavailable', 'Chromium could not start its sandbox on this host. Enable unprivileged user namespaces, or set PLAYSPAN_SERVER_CHROMIUM_SANDBOX=0 knowingly (pages then run without the OS sandbox).', { cause: error });
+    engineLaunchFailures.set(options.engine, 'the last launch failed');
     throw new PlaySpanError('backend_unavailable', `The ${options.engine} browser failed to start`, { cause: error });
   }
+}
+
+// The last launch failure per engine, so the server info reports an installed engine that cannot start. A later
+// successful launch clears it.
+const engineLaunchFailures = new Map<Engine, string>();
+
+export function engineLaunchFailure(engine: Engine): string | undefined {
+  return engineLaunchFailures.get(engine);
 }
 
 // Which engines can run here, found from the installed executables rather than assumed. Touch input and
