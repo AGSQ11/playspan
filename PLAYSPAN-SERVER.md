@@ -18,12 +18,13 @@ rest of PlaySpan. It is not the Playwright `run-server` and it is not the dashbo
 7. [Network policy](#network-policy)
 8. [Install and run](#install-and-run)
 9. [Configuration reference](#configuration-reference)
-10. [Several workers](#several-workers)
-11. [Browser engines](#browser-engines)
-12. [Measurements](#measurements)
-13. [Troubleshooting](#troubleshooting)
-14. [Upgrade, rollback and removal](#upgrade-rollback-and-removal)
-15. [Known limits](#known-limits)
+10. [Headed browsers and embedding](#headed-browsers-and-embedding)
+11. [Several workers](#several-workers)
+12. [Browser engines](#browser-engines)
+13. [Measurements](#measurements)
+14. [Troubleshooting](#troubleshooting)
+15. [Upgrade, rollback and removal](#upgrade-rollback-and-removal)
+16. [Known limits](#known-limits)
 
 ## Architecture
 
@@ -93,7 +94,7 @@ Lifecycle, control and connection are separate fields:
 - `lifecycle`: `creating` → `ready` → `terminating` → `terminated`; `recovering` while a crashed browser starts again;
   `failed` when the launch fails.
 - `control`: `controller` (`agent`, `human`, `none`), `generation`, `paused`, `private`, `controllerConnected`,
-  `humanViewerId`, `waitingForHuman`.
+  `humanViewerId`, `humanSource` (`viewer` or `window`), `waitingForHuman`.
 - `browserGeneration`: increases when the browser process is started again.
 
 The session is the only writer of its control state. Every change of who may act increases `generation`:
@@ -102,9 +103,19 @@ The session is the only writer of its control state. Every change of who may act
 agent ──take(expectedGeneration, viewerId)──► human ──return(expectedGeneration)──► agent
 agent ──pause──► none (paused) ──resume──► agent
 agent ──request-human(reason)──► none (paused, waitingForHuman) ──take──► human
+agent | none ──input at the browser window (headed only)──► human (humanSource=window, no viewer)
 human: enter-private / exit-private (only the viewer that has control); return clears private mode
 controller viewer disconnects ──► controllerConnected=false; nothing else changes
 ```
+
+Input at the window of a headed browser cannot be refused, so it takes control like a viewer's take: the agent is
+fenced, a request for help is answered, and the agent waits for an explicit `return`. A viewer can take control from
+the window with a normal take. The server dispatches input itself for the agent and for viewers, and those events are
+trusted in the page too; it tells them apart by time, ignoring trusted events while its own dispatch runs and for
+400 ms after. A person who clicks the window while a mutating agent command runs is therefore not detected until the
+command ends. A page cannot report input itself (the reporting function is removed before page scripts run); if one
+still managed to, it could only pause the agent. Text typed at the window during private mode is handled like text
+from the controlling viewer.
 
 - `take` and `return` need `expectedGeneration`. Two takeovers with the same generation: one wins, the other gets
   `stale_control`.
@@ -280,7 +291,9 @@ Command line options win over environment variables; environment variables win o
 | `PLAYSPAN_SERVER_NAME`, `PLAYSPAN_SERVER_LOCATION` | `--name`, `--location` | host name, none | shown to clients |
 | `PLAYSPAN_SERVER_ENGINES` | `--engines` | `chromium` | engines to offer |
 | `PLAYSPAN_SERVER_DEFAULT_ENGINE` | | first engine | engine of a session that names none |
-| `PLAYSPAN_SERVER_HEADED` | `--headed` | off | `1`: windows (needs a display) |
+| `PLAYSPAN_SERVER_HEADED` | `--headed` | off | `1`: windows (needs a display, and the full Chromium build: `install --no-shell chromium`) |
+| `PLAYSPAN_SERVER_FOCUS_POLICY` | `--focus-policy` | `agent` | `never`: an agent tab switch does not bring the window or tab to the front |
+| | `--ready-json` | off | print `{"event":"ready","url","serverId"}` on standard output once listening (for a parent process) |
 | `PLAYSPAN_SERVER_CHROMIUM_SANDBOX` | | on | `0`: turn off the Chromium OS sandbox (only knowingly) |
 | `PLAYSPAN_SERVER_MAX_SESSIONS` | `--max-sessions` | `4` | sessions on this worker |
 | `PLAYSPAN_SERVER_MAX_SESSIONS_PER_SUBJECT` | | `3` | sessions per owner |
@@ -300,6 +313,20 @@ Command line options win over environment variables; environment variables win o
 Tokens: `playspan-server token create --id <client> [--admin]` prints a new token and stores its SHA-256 (mode 0600);
 `token revoke --id <client>` removes it. An admin client sees every owner's sessions and diagnostics. Resource limits of
 the whole worker (memory, CPU, processes) are systemd's `MemoryMax=`, `CPUQuota=`, `TasksMax=` in the unit.
+
+## Headed browsers and embedding
+
+With `--headed` every session has a real browser window. On Linux the server needs `DISPLAY` or `WAYLAND_DISPLAY`;
+without one, `GET /v1/server` reports `display_unavailable` and creating a session is refused with that code. On a
+host without a screen, start a virtual display for the service (for example `Xvfb -displayfd 3 -nolisten tcp`) and pass
+its `DISPLAY`. Headless sessions use the `chromium-headless-shell` build; headed sessions use the full `chromium` build,
+and each mode checks for its own build. The window is sized to hold the session viewport plus the toolbar.
+
+An application that ships PlaySpan Server packs the runtime with `node utils/build/pack-playspan-runtime.js [--out
+<dir>] [--archive]` after `npm run build`: the built package without sources, the protocol schema and
+`playspan-runtime.json` (version, commit, schema SHA-256 and the SHA-256 of every file). No browser is included; the
+application installs one with the runtime's own installer (`node cli.js install --no-shell chromium` with its own
+`PLAYWRIGHT_BROWSERS_PATH`) and starts `lib/entry/playspanServer.js --port 0 --ready-json` as a separate process.
 
 ## Several workers
 
@@ -347,7 +374,8 @@ constrained rows are the settings a client chooses; network conditions of a real
 | --- | --- |
 | Start fails: "No client token is configured" | create one with `token create` (the server refuses to run open) |
 | Start fails: "Refusing to listen … without TLS" | bind to 127.0.0.1, give a certificate, or set `PLAYSPAN_SERVER_ALLOW_INSECURE_REMOTE=1` behind a TLS proxy |
-| `browser_missing` | install the engine for the service user with `PLAYWRIGHT_BROWSERS_PATH` set as in the unit |
+| `browser_missing` | install the engine for the service user with `PLAYWRIGHT_BROWSERS_PATH` set as in the unit (headed Chromium needs the full build) |
+| `display_unavailable` | the server runs headed without a display: set `DISPLAY` (for example from Xvfb) or run headless |
 | "Chromium could not start its sandbox" | enable unprivileged user namespaces (`kernel.unprivileged_userns_clone=1`; on Ubuntu 24.04 an AppArmor profile for the browser), or set `PLAYSPAN_SERVER_CHROMIUM_SANDBOX=0` knowingly |
 | `website_blocked` for an internal site | add it to `PLAYSPAN_SERVER_ALLOWED_PRIVATE_HOSTS` and remove its range from `IPAddressDeny=` |
 | `profile_locked` | another session uses the profile; end it. A lock of a crashed server is removed at the next start |
@@ -372,7 +400,7 @@ Removal: `systemctl disable --now playspan-server`, remove the unit and `/etc/pl
 
 ## Known limits
 
-- Page-level streaming shows the page only: no browser chrome, no OS dialogs (file pickers, print, HTTP authentication,
+- Page-level streaming shows the page only (also when headed; the person at the window sees the real browser): no browser chrome, no OS dialogs (file pickers, print, HTTP authentication,
   permission prompts), no extension pop-ups. JavaScript dialogs, file inputs (through uploads) and downloads are covered.
 - Clipboard: the viewer can paste text the person chose; copying from the remote page to the person's clipboard is not
   offered.
