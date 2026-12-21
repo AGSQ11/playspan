@@ -107,7 +107,7 @@ export class SessionManager {
     const engine = request.engine ?? this._config.defaultEngine;
     if (!this._config.engines.includes(engine))
       throw new PlaySpanError('engine_unsupported', `This worker does not offer ${engine}; it offers ${this._config.engines.join(', ')}`);
-    const detection = engineDetection(engine);
+    const detection = engineDetection(engine, this._config.headless);
     if (!detection.installed)
       throw new PlaySpanError('browser_missing', detection.reason ?? `${engine} is not installed`);
     if (this.activeCount() >= this._config.limits.maxSessions)

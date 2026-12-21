@@ -36,6 +36,7 @@ export const errorCodeSchema = z.enum([
   'protocol_mismatch',
   'backend_unavailable',
   'browser_missing',
+  'display_unavailable',
   'engine_unsupported',
   'capability_unsupported',
   'website_blocked',
@@ -135,6 +136,8 @@ export const controlStateSchema = z.object({
   private: z.boolean(),
   controllerConnected: z.boolean(),
   humanViewerId: z.string().optional(),
+  // Where the person's control came from: a viewer that took control, or input at the browser window itself.
+  humanSource: z.enum(['viewer', 'window']).optional(),
   waitingForHuman: z.object({ reason: z.string(), since: z.number() }).optional(),
 });
 export type ControlState = z.infer<typeof controlStateSchema>;

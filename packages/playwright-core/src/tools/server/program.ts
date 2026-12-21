@@ -50,6 +50,8 @@ export function decoratePlaySpanServerCommand(command: Command) {
       .option('--engines <engines>', 'comma-separated engines to offer: chromium, firefox, webkit. Default is chromium.')
       .option('--max-sessions <count>', 'maximum browser sessions on this worker. Default is 4.', intOption)
       .option('--headed', 'run browsers with a window (needs a display). Default is headless.')
+      .option('--ready-json', 'print one JSON line {"event":"ready","url","serverId"} to standard output once the server listens, for a parent process that started it.')
+      .option('--focus-policy <policy>', 'agent: bring a tab to the front when the agent activates it (default); never: leave the window where the person put it.')
       .action(async options => {
         const handle = await startPlaySpanServer({
           ...(options.host ? { host: options.host } : {}),
@@ -62,8 +64,11 @@ export function decoratePlaySpanServerCommand(command: Command) {
           ...(options.engines ? { engines: String(options.engines).split(',').map(value => value.trim()) as Engine[] } : {}),
           ...(options.maxSessions !== undefined ? { limits: { maxSessions: options.maxSessions } } : {}),
           ...(options.headed ? { headless: false } : {}),
+          ...(options.focusPolicy ? { focusPolicy: options.focusPolicy } : {}),
         });
         console.error(`PlaySpan server ${handle.serverId} listening on ${handle.url}`);
+        if (options.readyJson)
+          console.log(JSON.stringify({ event: 'ready', url: handle.url, serverId: handle.serverId }));
         let stopping = false;
         const stop = () => {
           if (stopping)

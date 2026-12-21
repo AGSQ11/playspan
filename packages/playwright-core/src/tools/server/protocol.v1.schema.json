@@ -20,6 +20,7 @@
             "protocol_mismatch",
             "backend_unavailable",
             "browser_missing",
+            "display_unavailable",
             "engine_unsupported",
             "capability_unsupported",
             "website_blocked",
@@ -81,6 +82,7 @@
                 "protocol_mismatch",
                 "backend_unavailable",
                 "browser_missing",
+                "display_unavailable",
                 "engine_unsupported",
                 "capability_unsupported",
                 "website_blocked",
@@ -413,6 +415,13 @@
         "humanViewerId": {
           "type": "string"
         },
+        "humanSource": {
+          "type": "string",
+          "enum": [
+            "viewer",
+            "window"
+          ]
+        },
         "waitingForHuman": {
           "type": "object",
           "properties": {
@@ -562,6 +571,13 @@
             },
             "humanViewerId": {
               "type": "string"
+            },
+            "humanSource": {
+              "type": "string",
+              "enum": [
+                "viewer",
+                "window"
+              ]
             },
             "waitingForHuman": {
               "type": "object",
@@ -785,6 +801,13 @@
                   },
                   "humanViewerId": {
                     "type": "string"
+                  },
+                  "humanSource": {
+                    "type": "string",
+                    "enum": [
+                      "viewer",
+                      "window"
+                    ]
                   },
                   "waitingForHuman": {
                     "type": "object",
@@ -3720,6 +3743,7 @@
                 "protocol_mismatch",
                 "backend_unavailable",
                 "browser_missing",
+                "display_unavailable",
                 "engine_unsupported",
                 "capability_unsupported",
                 "website_blocked",
@@ -3801,6 +3825,13 @@
             },
             "humanViewerId": {
               "type": "string"
+            },
+            "humanSource": {
+              "type": "string",
+              "enum": [
+                "viewer",
+                "window"
+              ]
             },
             "waitingForHuman": {
               "type": "object",
@@ -4894,6 +4925,13 @@
                     "humanViewerId": {
                       "type": "string"
                     },
+                    "humanSource": {
+                      "type": "string",
+                      "enum": [
+                        "viewer",
+                        "window"
+                      ]
+                    },
                     "waitingForHuman": {
                       "type": "object",
                       "properties": {
@@ -5147,6 +5185,13 @@
                     "humanViewerId": {
                       "type": "string"
                     },
+                    "humanSource": {
+                      "type": "string",
+                      "enum": [
+                        "viewer",
+                        "window"
+                      ]
+                    },
                     "waitingForHuman": {
                       "type": "object",
                       "properties": {
@@ -5287,6 +5332,7 @@
                     "protocol_mismatch",
                     "backend_unavailable",
                     "browser_missing",
+                    "display_unavailable",
                     "engine_unsupported",
                     "capability_unsupported",
                     "website_blocked",
@@ -5393,6 +5439,7 @@
                     "protocol_mismatch",
                     "backend_unavailable",
                     "browser_missing",
+                    "display_unavailable",
                     "engine_unsupported",
                     "capability_unsupported",
                     "website_blocked",

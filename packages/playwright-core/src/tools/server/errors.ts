@@ -38,6 +38,7 @@ const httpStatusByCode: Partial<Record<ErrorCode, number>> = {
   resource_limit: 429,
   backend_unavailable: 503,
   browser_missing: 503,
+  display_unavailable: 503,
   engine_unsupported: 400,
   capability_unsupported: 400,
   timeout: 504,

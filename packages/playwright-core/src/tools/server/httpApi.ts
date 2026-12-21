@@ -19,7 +19,7 @@ import fs from 'fs';
 import * as z from 'zod';
 
 import { ownerKey } from './auth';
-import { engineDetection, engineLaunchFailure } from './browserLauncher';
+import { displayUnavailableReason, engineDetection, engineLaunchFailure } from './browserLauncher';
 import { PlaySpanError, toPlaySpanError } from './errors';
 import {
   clearProfileRequestSchema,
@@ -96,13 +96,14 @@ async function readJson<T>(request: http.IncomingMessage, schema: z.ZodType<T>):
 
 export function serverInfo(context: ApiContext): ServerInfo {
   const engines = context.config.engines.map(engine => {
-    const detected = engineDetection(engine);
+    const detected = engineDetection(engine, context.config.headless);
     const failure = detected.installed ? engineLaunchFailure(engine) : undefined;
     return failure ? { ...detected, reason: `Installed, but ${failure}` } : detected;
   });
   const issues = [
     ...engines.filter(engine => !engine.installed).map(engine => ({ code: 'browser_missing', message: engine.reason ?? `${engine.name} is not installed` })),
     ...engines.filter(engine => engine.installed && engine.reason).map(engine => ({ code: 'launch_failed', message: `${engine.name}: ${engine.reason}` })),
+    ...[displayUnavailableReason(context.config)].filter((reason): reason is string => !!reason).map(message => ({ code: 'display_unavailable', message })),
   ];
   const active = context.sessions.activeCount();
   return {
@@ -121,7 +122,7 @@ export function serverInfo(context: ApiContext): ServerInfo {
       stream: { ...context.config.stream },
     },
     capacity: { activeSessions: active, available: Math.max(0, context.config.limits.maxSessions - active) },
-    health: { status: engines.some(engine => engine.installed) ? (issues.length ? 'degraded' : 'ok') : 'unavailable', issues },
+    health: { status: engines.some(engine => engine.installed) && !displayUnavailableReason(context.config) ? (issues.length ? 'degraded' : 'ok') : 'unavailable', issues },
   };
 }
 

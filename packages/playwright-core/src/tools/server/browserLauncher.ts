@@ -34,9 +34,12 @@ export type LaunchOptions = {
 // One browser process per session: a crash or a memory problem stays inside one session, and ending the
 // session ends the process. Signals are handled by the server, which closes every session itself.
 export async function launchSessionContext(config: PlaySpanServerConfig, options: LaunchOptions): Promise<api.BrowserContext> {
-  const engine = engineDetection(options.engine);
+  const engine = engineDetection(options.engine, config.headless);
   if (!engine.installed)
     throw new PlaySpanError('browser_missing', engine.reason ?? `The ${options.engine} browser is not installed on the worker`);
+  const display = displayUnavailableReason(config);
+  if (display)
+    throw new PlaySpanError('display_unavailable', display);
   await fs.promises.mkdir(options.userDataDir, { recursive: true, mode: 0o700 });
   const browserType = playwright[options.engine];
   try {
@@ -49,6 +52,9 @@ export async function launchSessionContext(config: PlaySpanServerConfig, options
       handleSIGTERM: false,
       handleSIGHUP: false,
       ...(options.engine === 'chromium' ? { chromiumSandbox: config.chromiumSandbox } : {}),
+      // A headed window is sized to hold the fixed viewport and the browser's own toolbar, so the person at the
+      // window, the viewers and the agent's coordinates all see the same page area.
+      ...(!config.headless && options.engine === 'chromium' ? { args: [`--window-size=${options.viewport.width},${options.viewport.height + chromiumToolbarHeight}`] } : {}),
     });
     engineLaunchFailures.delete(options.engine);
     return context;
@@ -67,6 +73,18 @@ export async function launchSessionContext(config: PlaySpanServerConfig, options
   }
 }
 
+const chromiumToolbarHeight = 90;
+
+// A headed browser needs a display. On Linux that is an X or Wayland server named in the environment; macOS
+// and Windows always have one for a logged-in user.
+export function displayUnavailableReason(config: Pick<PlaySpanServerConfig, 'headless'>, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
+  if (config.headless || platform !== 'linux')
+    return undefined;
+  if (env.DISPLAY || env.WAYLAND_DISPLAY)
+    return undefined;
+  return 'The worker runs headed browsers but has no display. Set DISPLAY (for example to a virtual display started with Xvfb) or WAYLAND_DISPLAY.';
+}
+
 // The last launch failure per engine, so the server info reports an installed engine that cannot start. A later
 // successful launch clears it.
 const engineLaunchFailures = new Map<Engine, string>();
@@ -77,23 +95,20 @@ export function engineLaunchFailure(engine: Engine): string | undefined {
 
 // Which engines can run here, found from the installed executables rather than assumed. Touch input and
 // screencast are part of every engine's page implementation; a failure at run time is reported per command.
-export function engineDetection(engine: Engine): ServerInfo['engines'][number] {
-  const names: Record<Engine, string[]> = {
-    chromium: ['chromium-headless-shell', 'chromium'],
-    firefox: ['firefox'],
-    webkit: ['webkit'],
+// Headless Chromium runs the separate headless shell build; a headed window needs the full Chromium build.
+export function engineDetection(engine: Engine, headless: boolean): ServerInfo['engines'][number] {
+  const executableName: Record<Engine, string> = {
+    chromium: headless ? 'chromium-headless-shell' : 'chromium',
+    firefox: 'firefox',
+    webkit: 'webkit',
   };
-  let installed = false;
-  for (const name of names[engine]) {
-    const executable = registry.findExecutable(name);
-    const executablePath = executable?.executablePath();
-    if (executablePath && fs.existsSync(executablePath))
-      installed = true;
-  }
+  const executablePath = registry.findExecutable(executableName[engine])?.executablePath();
+  const installed = !!executablePath && fs.existsSync(executablePath);
+  const installCommand = engine === 'chromium' && headless ? 'npx playwright install --only-shell chromium' : engine === 'chromium' ? 'npx playwright install --no-shell chromium' : `npx playwright install ${engine}`;
   return {
     name: engine,
     installed,
-    ...(installed ? {} : { reason: `The ${engine} browser is not installed. Run "npx playwright install ${engine}" as the service user.` }),
+    ...(installed ? {} : { reason: `The ${headless ? '' : 'headed '}${engine} browser is not installed. Run "${installCommand}" as the service user.` }),
     features: { screencast: true, touch: true, persistentProfiles: true },
   };
 }
