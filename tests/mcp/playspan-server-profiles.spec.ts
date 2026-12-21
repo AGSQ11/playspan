@@ -118,3 +118,24 @@ test('lists and serves a finished download', async ({ playspan, server }) => {
   const file = await fetch(`${playspan.url}/v1/sessions/${session.id}/downloads/${download.id}`, { headers: { 'authorization': `Bearer ${playspan.token}`, 'playspan-subject': 'user:alice' } });
   expect(await file.text()).toBe('a,b\n1,2\n');
 });
+
+test('lets the person answer a file chooser with a file from their device', async ({ playspan, server }) => {
+  server.setContent('/chooser', '<input type=file id=f style="width:400px;height:200px" onchange="document.title=this.files[0].name">', 'text/html');
+  const session = await playspan.createSession();
+  await playspan.command(session, { method: 'navigate', url: server.PREFIX + '/chooser' });
+  const viewer = await playspan.viewer(session.id);
+  const take = await playspan.call('POST', `/v1/sessions/${session.id}/control`, { action: 'take', expectedGeneration: session.control.generation, viewerId: viewer.id });
+  viewer.send({ type: 'input', generation: take.body.generation, input: { kind: 'mouse', action: 'click', x: 100, y: 50 } });
+  const chooser = await viewer.waitForMessage(message => message.type === 'file-chooser');
+  expect(chooser.multiple).toBe(false);
+  const response = await fetch(`${playspan.url}/v1/sessions/${session.id}/uploads?name=phone-scan.pdf`, {
+    method: 'POST',
+    headers: { 'authorization': `Bearer ${playspan.token}`, 'playspan-subject': 'user:alice' },
+    body: '%PDF-1.4 synthetic',
+  });
+  const upload = await response.json();
+  viewer.send({ type: 'files', generation: take.body.generation, tabId: chooser.tabId, uploadIds: [upload.uploadId] });
+  await expect.poll(async () => (await playspan.call('GET', `/v1/sessions/${session.id}`)).body.tabs[0].title).toBe('phone-scan.pdf');
+  const downloads = await playspan.call('GET', `/v1/sessions/${session.id}/downloads`);
+  expect(downloads.body).toEqual({ downloads: [] });
+});

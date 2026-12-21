@@ -190,6 +190,8 @@ route('POST', /^\/v1\/sessions\/([\w-]+)\/uploads$/, async (context, caller, req
   return { status: 201, body: { uploadId: upload.id, name: upload.name, sizeBytes: upload.sizeBytes } };
 });
 
+route('GET', /^\/v1\/sessions\/([\w-]+)\/downloads$/, async (context, caller, _request, [id]) => ({ downloads: context.sessions.get(caller, id).listDownloads() }));
+
 route('GET', /^\/v1\/sessions\/([\w-]+)\/downloads\/([\w-]+)$/, async (context, caller, _request, [id, downloadId]) => {
   const session = context.sessions.get(caller, id);
   const download = session.download(downloadId);

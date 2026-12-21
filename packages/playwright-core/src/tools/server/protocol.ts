@@ -486,6 +486,8 @@ export const clearProfileRequestSchema = z.object({
   sites: z.array(z.string().min(1).max(253)).max(100).optional(),
 }).strict();
 
+export const downloadListSchema = z.object({ downloads: z.array(downloadSchema) });
+
 export const uploadResponseSchema = z.object({
   uploadId: z.string(),
   name: z.string(),
@@ -553,6 +555,8 @@ export const viewerClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tab'), action: z.enum(['select', 'new', 'close']), tabId: z.string().optional() }).strict(),
   z.object({ type: z.literal('navigate'), generation: z.number().int().nonnegative(), action: z.enum(['goto', 'back', 'forward', 'reload']), url: z.string().max(8192).optional() }).strict(),
   z.object({ type: z.literal('ping'), at: z.number().optional() }).strict(),
+  // Answers a file chooser the page opened, with files the person uploaded to this session first.
+  z.object({ type: z.literal('files'), generation: z.number().int().nonnegative(), tabId: z.string(), uploadIds: z.array(idSchema).max(20) }).strict(),
 ]);
 export type ViewerClientMessage = z.infer<typeof viewerClientMessageSchema>;
 
@@ -562,6 +566,7 @@ export const viewerServerMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('stream-state'), state: z.enum(['active', 'suspended-private', 'suspended-hidden', 'no-page']) }),
   z.object({ type: z.literal('input-rejected'), error: errorSchema }),
   z.object({ type: z.literal('pong'), at: z.number().optional() }),
+  z.object({ type: z.literal('file-chooser'), tabId: z.string(), multiple: z.boolean() }),
   z.object({ type: z.literal('error'), error: errorSchema }),
 ]);
 export type ViewerServerMessage = z.infer<typeof viewerServerMessageSchema>;
@@ -587,6 +592,7 @@ export const protocolSchemas = {
   UpdateProfileRequest: updateProfileRequestSchema,
   ClearProfileRequest: clearProfileRequestSchema,
   UploadResponse: uploadResponseSchema,
+  DownloadList: downloadListSchema,
   Diagnostics: diagnosticsSchema,
   FrameHeader: frameHeaderSchema,
   ViewerClientMessage: viewerClientMessageSchema,

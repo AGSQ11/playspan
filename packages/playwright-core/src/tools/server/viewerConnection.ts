@@ -155,6 +155,8 @@ export class ViewerConnection implements SessionViewer {
             await this._session.humanNavigate(this.id, message.generation, message.action, message.url);
           else if (message.type === 'tab')
             await this._session.humanTab(this.id, message.action, message.tabId);
+          else if (message.type === 'files')
+            await this._session.humanFiles(this.id, message.generation, message.tabId, message.uploadIds);
         } catch (error) {
           // The error text of a refused input never contains the input itself.
           this.sendJSON({ type: 'input-rejected', error: toPlaySpanError(error).toProtocol() });

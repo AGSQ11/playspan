@@ -33,7 +33,7 @@ import type { ProfileLease } from './profiles';
 import type { Command, CommandRequest, CommandResult, ControlRequest, ControlState, Download, EndReason, Engine, Lifecycle, Session, SessionLabels, TabSummary, ViewerInput } from './protocol';
 import type { StreamViewer } from './streamHub';
 
-type Tab = { id: string, page: playwright.Page, dialog?: playwright.Dialog, used?: boolean };
+type Tab = { id: string, page: playwright.Page, dialog?: playwright.Dialog, fileChooser?: playwright.FileChooser, used?: boolean };
 type InFlight = { controller: AbortController, mutating: boolean, startedAt: number };
 type Upload = { id: string, name: string, path: string, sizeBytes: number };
 
@@ -210,6 +210,16 @@ export class BrowserSession {
       this._broadcastSession();
     });
     page.on('download', download => void this._trackDownload(tab.id, download));
+    page.on('filechooser', chooser => {
+      // The remote browser's own file picker is never visible to the person; the viewer asks for a file instead.
+      // Nothing is chosen until the person picks a file on their device (no automatic upload).
+      tab.fileChooser = chooser;
+      this.events.push('dialog', { tabId: tab.id, type: 'filechooser' });
+      for (const viewer of this._viewers.values()) {
+        if (this._mayReceiveFrames(viewer.id))
+          viewer.sendJSON({ type: 'file-chooser', tabId: tab.id, multiple: chooser.isMultiple() });
+      }
+    });
     page.on('close', () => {
       this._tabs.delete(tab.id);
       forgetPageRefs(page);
@@ -601,6 +611,30 @@ export class BrowserSession {
     if (this._privateTyping.length >= 3)
       this._privateTexts.add(this._privateTyping);
     this._privateTyping = '';
+  }
+
+  async humanFiles(viewerId: string, generation: number, tabId: string, uploadIds: string[]) {
+    this._assertReady();
+    const refusal = humanInputRefusal(this._control, viewerId, generation);
+    if (refusal)
+      throw refusal;
+    const tab = this._tab(tabId);
+    const chooser = tab.fileChooser;
+    if (!chooser)
+      throw new PlaySpanError('invalid_request', 'The page has no open file chooser');
+    tab.fileChooser = undefined;
+    const files = uploadIds.map(id => {
+      const upload = this._uploads.get(id);
+      if (!upload)
+        throw new PlaySpanError('not_found', `Upload "${id}" does not exist in this session`);
+      return upload.path;
+    });
+    this._touch();
+    await chooser.setFiles(files);
+  }
+
+  listDownloads(): Download[] {
+    return [...this._downloads.values()].map(({ path: _path, ...download }) => download);
   }
 
   async humanNavigate(viewerId: string, generation: number, action: 'goto' | 'back' | 'forward' | 'reload', url?: string) {
