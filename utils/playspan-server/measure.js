@@ -84,7 +84,9 @@ async function main() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'playspan-measure-'));
   const token = crypto.randomBytes(24).toString('base64url');
   fs.writeFileSync(path.join(dataDir, 'tokens.json'), JSON.stringify({ version: 1, clients: [{ id: 'measure', tokenSha256: crypto.createHash('sha256').update(token).digest('hex'), roles: ['client'] }] }));
-  const server = await tools.startPlaySpanServer({ port: 0, dataDir, network: { allowPrivateNetworks: true }, limits: { maxSessions: 8, maxSessionsPerSubject: 8 } }, {});
+  // PLAYSPAN_MEASURE_HEADED=1 measures headed sessions (run under xvfb-run on a host without a screen).
+  const headless = process.env.PLAYSPAN_MEASURE_HEADED !== '1';
+  const server = await tools.startPlaySpanServer({ port: 0, dataDir, headless, network: { allowPrivateNetworks: true }, limits: { maxSessions: 8, maxSessionsPerSubject: 8 } }, {});
   const headers = { 'authorization': `Bearer ${token}`, 'playspan-subject': 'measure', 'content-type': 'application/json' };
   const call = async (method, urlPath, body) => {
     const response = await fetch(server.url + urlPath, { method, headers, body: body ? JSON.stringify(body) : undefined });

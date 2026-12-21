@@ -368,6 +368,12 @@ command, and a session for it is refused with `browser_missing`. On Firefox and 
 | Long page (200 sections): element snapshot JSON / ARIA snapshot | 97,328 / 31,551 characters |
 | MCP snapshot of a 200-item list after one item changed: full / incremental | 12,045 / 244 characters |
 
+The same run with headed sessions (`PLAYSPAN_MEASURE_HEADED=1` under `xvfb-run`, full Chromium 1258, software
+rendering on the virtual display): session launch 415 ms (median of 5), first frame 58 ms, input to visible frame 43 ms,
+desktop setting 14.3 fps at 107 KB/s, three launches at once 462 ms. The browser's processes add up to about 1,090 MB of
+RSS per session against 100 to 110 MB headless; RSS counts shared pages once per process, so this sum overstates the
+real use, but a headed session needs clearly more memory. No process or session folder was left.
+
 Bandwidth and frame rate depend on how much of the page moves; a still page sends almost no frames. The phone and
 constrained rows are the settings a client chooses; network conditions of a real phone were not simulated.
 
