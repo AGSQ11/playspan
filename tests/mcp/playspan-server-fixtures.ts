@@ -22,7 +22,9 @@ import { WebSocket } from 'ws';
 import { test as baseTest, expect } from './fixtures';
 import { tools } from '../../packages/playwright-core/lib/coreBundle';
 
-import type { PlaySpanServerHandle, PlaySpanServerOptions } from '../../packages/playwright-core/src/tools';
+// The tests use the built bundle only; importing the source tree here would pull it into the tests type check.
+type PlaySpanServerHandle = { url: string, serverId: string, close(): Promise<void> };
+type PlaySpanServerOptions = Record<string, any>;
 
 export { expect };
 
