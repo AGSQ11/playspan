@@ -112,8 +112,8 @@ Input at the window of a headed browser cannot be refused, so it takes control l
 fenced, a request for help is answered, and the agent waits for an explicit `return`. A viewer can take control from
 the window with a normal take. The server dispatches input itself for the agent and for viewers, and those events are
 trusted in the page too; it tells them apart by time, ignoring trusted events while its own dispatch runs and for
-400 ms after. A person who clicks the window while a mutating agent command runs is therefore not detected until the
-command ends. A page cannot report input itself (the reporting function is removed before page scripts run); if one
+400 ms after. Input at the window during that time reaches the page but does not take control; the person's next
+input does. A page cannot report input itself (the reporting function is removed before page scripts run); if one
 still managed to, it could only pause the agent. Text typed at the window during private mode is handled like text
 from the controlling viewer.
 
