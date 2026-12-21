@@ -1,0 +1,5340 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AGSQ11/playspan/protocol/playspan.browser.v1.schema.json",
+  "title": "PlaySpan browser service protocol v1",
+  "x-protocol": {
+    "name": "playspan.browser",
+    "version": 1
+  },
+  "$defs": {
+    "Error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "unauthenticated",
+            "forbidden",
+            "not_found",
+            "invalid_request",
+            "protocol_mismatch",
+            "backend_unavailable",
+            "browser_missing",
+            "engine_unsupported",
+            "capability_unsupported",
+            "website_blocked",
+            "observe_only",
+            "human_control",
+            "private_mode",
+            "session_paused",
+            "stale_control",
+            "stale_browser_generation",
+            "profile_locked",
+            "profile_not_found",
+            "session_expired",
+            "session_terminated",
+            "browser_crashed",
+            "context_closed",
+            "tab_not_found",
+            "ref_not_found",
+            "timeout",
+            "cancelled",
+            "result_unknown",
+            "resource_limit",
+            "duplicate_request",
+            "execution_error"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "sideEffect": {
+          "type": "string",
+          "enum": [
+            "none",
+            "uncertain"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ]
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "unauthenticated",
+                "forbidden",
+                "not_found",
+                "invalid_request",
+                "protocol_mismatch",
+                "backend_unavailable",
+                "browser_missing",
+                "engine_unsupported",
+                "capability_unsupported",
+                "website_blocked",
+                "observe_only",
+                "human_control",
+                "private_mode",
+                "session_paused",
+                "stale_control",
+                "stale_browser_generation",
+                "profile_locked",
+                "profile_not_found",
+                "session_expired",
+                "session_terminated",
+                "browser_crashed",
+                "context_closed",
+                "tab_not_found",
+                "ref_not_found",
+                "timeout",
+                "cancelled",
+                "result_unknown",
+                "resource_limit",
+                "duplicate_request",
+                "execution_error"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "sideEffect": {
+              "type": "string",
+              "enum": [
+                "none",
+                "uncertain"
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "retryable"
+          ]
+        }
+      },
+      "required": [
+        "error"
+      ]
+    },
+    "ServerInfo": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "const": "playspan.browser"
+            },
+            "current": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "supported": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            }
+          },
+          "required": [
+            "name",
+            "current",
+            "supported"
+          ]
+        },
+        "server": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            },
+            "startedAt": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "version",
+            "startedAt"
+          ]
+        },
+        "engines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "enum": [
+                  "chromium",
+                  "firefox",
+                  "webkit"
+                ]
+              },
+              "installed": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "features": {
+                "type": "object",
+                "properties": {
+                  "screencast": {
+                    "type": "boolean"
+                  },
+                  "touch": {
+                    "type": "boolean"
+                  },
+                  "persistentProfiles": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "screencast",
+                  "touch",
+                  "persistentProfiles"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "installed",
+              "features"
+            ]
+          }
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "maxSessions": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "maxSessionsPerSubject": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "idleTimeoutMs": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "maxLifetimeMs": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "waitingForHumanTimeoutMs": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "maxUploadBytes": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "commandDeadlineMs": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "stream": {
+              "type": "object",
+              "properties": {
+                "maxFps": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "quality": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "maxWidth": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "maxHeight": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "maxFps",
+                "quality",
+                "maxWidth",
+                "maxHeight"
+              ]
+            }
+          },
+          "required": [
+            "maxSessions",
+            "maxSessionsPerSubject",
+            "idleTimeoutMs",
+            "maxLifetimeMs",
+            "waitingForHumanTimeoutMs",
+            "maxUploadBytes",
+            "commandDeadlineMs",
+            "stream"
+          ]
+        },
+        "capacity": {
+          "type": "object",
+          "properties": {
+            "activeSessions": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "available": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "activeSessions",
+            "available"
+          ]
+        },
+        "health": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "degraded",
+                "unavailable"
+              ]
+            },
+            "issues": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ]
+              }
+            }
+          },
+          "required": [
+            "status",
+            "issues"
+          ]
+        }
+      },
+      "required": [
+        "protocol",
+        "server",
+        "engines",
+        "features",
+        "limits",
+        "capacity",
+        "health"
+      ]
+    },
+    "ControlState": {
+      "type": "object",
+      "properties": {
+        "controller": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "human",
+            "none"
+          ]
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "private": {
+          "type": "boolean"
+        },
+        "controllerConnected": {
+          "type": "boolean"
+        },
+        "humanViewerId": {
+          "type": "string"
+        },
+        "waitingForHuman": {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "since": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "reason",
+            "since"
+          ]
+        }
+      },
+      "required": [
+        "controller",
+        "generation",
+        "paused",
+        "private",
+        "controllerConnected"
+      ]
+    },
+    "Session": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string",
+          "enum": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ]
+        },
+        "profile": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "disposable",
+                "persistent"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ]
+        },
+        "labels": {
+          "type": "object",
+          "properties": {
+            "workspaceIdentity": {
+              "type": "string"
+            },
+            "remoteSessionId": {
+              "type": "string"
+            },
+            "agentSessionId": {
+              "type": "string"
+            },
+            "conversation": {
+              "type": "string"
+            }
+          }
+        },
+        "policy": {
+          "type": "object",
+          "properties": {
+            "interaction": {
+              "type": "string",
+              "enum": [
+                "observe",
+                "interactive"
+              ]
+            }
+          },
+          "required": [
+            "interaction"
+          ]
+        },
+        "lifecycle": {
+          "type": "string",
+          "enum": [
+            "creating",
+            "ready",
+            "recovering",
+            "terminating",
+            "terminated",
+            "failed"
+          ]
+        },
+        "endReason": {
+          "type": "string",
+          "enum": [
+            "requested",
+            "idle_timeout",
+            "max_lifetime",
+            "browser_crashed",
+            "launch_failed",
+            "worker_shutdown",
+            "worker_restarted"
+          ]
+        },
+        "browserGeneration": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "control": {
+          "type": "object",
+          "properties": {
+            "controller": {
+              "type": "string",
+              "enum": [
+                "agent",
+                "human",
+                "none"
+              ]
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "paused": {
+              "type": "boolean"
+            },
+            "private": {
+              "type": "boolean"
+            },
+            "controllerConnected": {
+              "type": "boolean"
+            },
+            "humanViewerId": {
+              "type": "string"
+            },
+            "waitingForHuman": {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "type": "string"
+                },
+                "since": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "reason",
+                "since"
+              ]
+            }
+          },
+          "required": [
+            "controller",
+            "generation",
+            "paused",
+            "private",
+            "controllerConnected"
+          ]
+        },
+        "viewers": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "activity": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "agent",
+            "human"
+          ]
+        },
+        "tabs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tabId": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "active": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tabId",
+              "url",
+              "title",
+              "active"
+            ]
+          }
+        },
+        "createdAt": {
+          "type": "number"
+        },
+        "lastActivityAt": {
+          "type": "number"
+        },
+        "idleExpiresAt": {
+          "type": "number"
+        },
+        "expiresAt": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "engine",
+        "profile",
+        "labels",
+        "policy",
+        "lifecycle",
+        "browserGeneration",
+        "control",
+        "viewers",
+        "activity",
+        "tabs",
+        "createdAt",
+        "lastActivityAt"
+      ]
+    },
+    "SessionList": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "engine": {
+                "type": "string",
+                "enum": [
+                  "chromium",
+                  "firefox",
+                  "webkit"
+                ]
+              },
+              "profile": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "disposable",
+                      "persistent"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              },
+              "labels": {
+                "type": "object",
+                "properties": {
+                  "workspaceIdentity": {
+                    "type": "string"
+                  },
+                  "remoteSessionId": {
+                    "type": "string"
+                  },
+                  "agentSessionId": {
+                    "type": "string"
+                  },
+                  "conversation": {
+                    "type": "string"
+                  }
+                }
+              },
+              "policy": {
+                "type": "object",
+                "properties": {
+                  "interaction": {
+                    "type": "string",
+                    "enum": [
+                      "observe",
+                      "interactive"
+                    ]
+                  }
+                },
+                "required": [
+                  "interaction"
+                ]
+              },
+              "lifecycle": {
+                "type": "string",
+                "enum": [
+                  "creating",
+                  "ready",
+                  "recovering",
+                  "terminating",
+                  "terminated",
+                  "failed"
+                ]
+              },
+              "endReason": {
+                "type": "string",
+                "enum": [
+                  "requested",
+                  "idle_timeout",
+                  "max_lifetime",
+                  "browser_crashed",
+                  "launch_failed",
+                  "worker_shutdown",
+                  "worker_restarted"
+                ]
+              },
+              "browserGeneration": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "control": {
+                "type": "object",
+                "properties": {
+                  "controller": {
+                    "type": "string",
+                    "enum": [
+                      "agent",
+                      "human",
+                      "none"
+                    ]
+                  },
+                  "generation": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  },
+                  "private": {
+                    "type": "boolean"
+                  },
+                  "controllerConnected": {
+                    "type": "boolean"
+                  },
+                  "humanViewerId": {
+                    "type": "string"
+                  },
+                  "waitingForHuman": {
+                    "type": "object",
+                    "properties": {
+                      "reason": {
+                        "type": "string"
+                      },
+                      "since": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "reason",
+                      "since"
+                    ]
+                  }
+                },
+                "required": [
+                  "controller",
+                  "generation",
+                  "paused",
+                  "private",
+                  "controllerConnected"
+                ]
+              },
+              "viewers": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "activity": {
+                "type": "string",
+                "enum": [
+                  "idle",
+                  "agent",
+                  "human"
+                ]
+              },
+              "tabs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "tabId": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "active": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "tabId",
+                    "url",
+                    "title",
+                    "active"
+                  ]
+                }
+              },
+              "createdAt": {
+                "type": "number"
+              },
+              "lastActivityAt": {
+                "type": "number"
+              },
+              "idleExpiresAt": {
+                "type": "number"
+              },
+              "expiresAt": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "id",
+              "engine",
+              "profile",
+              "labels",
+              "policy",
+              "lifecycle",
+              "browserGeneration",
+              "control",
+              "viewers",
+              "activity",
+              "tabs",
+              "createdAt",
+              "lastActivityAt"
+            ]
+          }
+        }
+      },
+      "required": [
+        "sessions"
+      ]
+    },
+    "CreateSessionRequest": {
+      "type": "object",
+      "properties": {
+        "engine": {
+          "type": "string",
+          "enum": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ]
+        },
+        "profile": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "const": "disposable"
+                }
+              },
+              "required": [
+                "mode"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "const": "persistent"
+                },
+                "profileId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "required": [
+                "mode",
+                "profileId"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "labels": {
+          "type": "object",
+          "properties": {
+            "workspaceIdentity": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "remoteSessionId": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "agentSessionId": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "conversation": {
+              "type": "string",
+              "maxLength": 500
+            }
+          },
+          "additionalProperties": false
+        },
+        "viewport": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 320,
+              "maximum": 3840
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 320,
+              "maximum": 2160
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "additionalProperties": false
+        },
+        "policy": {
+          "type": "object",
+          "properties": {
+            "interaction": {
+              "type": "string",
+              "enum": [
+                "observe",
+                "interactive"
+              ]
+            }
+          },
+          "required": [
+            "interaction"
+          ],
+          "additionalProperties": false
+        },
+        "idleTimeoutMs": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxLifetimeMs": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "profile"
+      ],
+      "additionalProperties": false
+    },
+    "Command": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "navigate"
+            },
+            "url": {
+              "type": "string",
+              "minLength": 1
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "url"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "back"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "forward"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "reload"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "snapshot"
+            },
+            "maxElements": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "includeHidden": {
+              "type": "boolean"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "click"
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "button": {
+              "type": "string",
+              "enum": [
+                "left",
+                "right",
+                "middle"
+              ]
+            },
+            "doubleClick": {
+              "type": "boolean"
+            },
+            "modifiers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "Alt",
+                  "Control",
+                  "ControlOrMeta",
+                  "Meta",
+                  "Shift"
+                ]
+              }
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "fill"
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "value": {
+              "type": "string"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "ref",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "type"
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "text": {
+              "type": "string"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "press"
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "modifiers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "Alt",
+                  "Control",
+                  "ControlOrMeta",
+                  "Meta",
+                  "Shift"
+                ]
+              }
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "key"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "cuaKeypress"
+            },
+            "keys": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "keys"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "scroll"
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "cuaScroll"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "scrollX": {
+              "type": "number"
+            },
+            "scrollY": {
+              "type": "number"
+            },
+            "modifiers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "Alt",
+                  "Control",
+                  "ControlOrMeta",
+                  "Meta",
+                  "Shift"
+                ]
+              }
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "x",
+            "y",
+            "scrollX",
+            "scrollY"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "screenshot"
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "fullPage": {
+              "type": "boolean"
+            },
+            "clip": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "width": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "height": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "width",
+                "height"
+              ],
+              "additionalProperties": false
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "getState"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "hover"
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "modifiers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "Alt",
+                  "Control",
+                  "ControlOrMeta",
+                  "Meta",
+                  "Shift"
+                ]
+              }
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "select"
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "values": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "ref",
+            "values"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "check"
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "checked": {
+              "type": "boolean"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "ref"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "drag"
+            },
+            "fromRef": {
+              "type": "string",
+              "minLength": 1
+            },
+            "toRef": {
+              "type": "string",
+              "minLength": 1
+            },
+            "from": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ],
+              "additionalProperties": false
+            },
+            "to": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ],
+              "additionalProperties": false
+            },
+            "modifiers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "Alt",
+                  "Control",
+                  "ControlOrMeta",
+                  "Meta",
+                  "Shift"
+                ]
+              }
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "cuaDrag"
+            },
+            "path": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "modifiers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "Alt",
+                  "Control",
+                  "ControlOrMeta",
+                  "Meta",
+                  "Shift"
+                ]
+              }
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "path"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "elementInfo"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "x",
+            "y"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "getDialog"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "handleDialog"
+            },
+            "accept": {
+              "type": "boolean"
+            },
+            "promptText": {
+              "type": "string"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "accept"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "waitFor"
+            },
+            "selector": {
+              "type": "string",
+              "minLength": 1
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1
+            },
+            "textGone": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "playwright"
+            },
+            "action": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "const": "domSnapshot"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "const": "elementInfo"
+                    },
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "includeNonInteractable": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "x",
+                    "y"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "const": "elementScreenshot"
+                    },
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "includeNonInteractable": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "x",
+                    "y"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "const": "waitForLoadState"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "load",
+                        "domcontentloaded",
+                        "networkidle"
+                      ]
+                    },
+                    "timeoutMs": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "const": "waitForURL"
+                    },
+                    "url": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "waitUntil": {
+                      "type": "string",
+                      "enum": [
+                        "load",
+                        "domcontentloaded",
+                        "networkidle",
+                        "commit"
+                      ]
+                    },
+                    "timeoutMs": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "url"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "const": "locator"
+                    },
+                    "selector": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "operation": {
+                      "type": "string",
+                      "enum": [
+                        "allTextContents",
+                        "click",
+                        "count",
+                        "dblclick",
+                        "fill",
+                        "getAttribute",
+                        "innerText",
+                        "isEnabled",
+                        "isVisible",
+                        "press",
+                        "selectOption",
+                        "setChecked",
+                        "textContent",
+                        "waitFor"
+                      ]
+                    },
+                    "value": {},
+                    "attribute": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "checked": {
+                      "type": "boolean"
+                    },
+                    "force": {
+                      "type": "boolean"
+                    },
+                    "button": {
+                      "type": "string",
+                      "enum": [
+                        "left",
+                        "right",
+                        "middle"
+                      ]
+                    },
+                    "modifiers": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "Alt",
+                          "Control",
+                          "ControlOrMeta",
+                          "Meta",
+                          "Shift"
+                        ]
+                      }
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "attached",
+                        "detached",
+                        "visible",
+                        "hidden"
+                      ]
+                    },
+                    "selections": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "value": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "index": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "timeoutMs": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "selector",
+                    "operation"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "playwrightWaitForTimeout"
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "timeoutMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "browserViewportSet"
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 320,
+              "maximum": 3840
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 320,
+              "maximum": 2160
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "width",
+            "height"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "browserViewportReset"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "activateTab"
+            },
+            "tabId": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "method",
+            "tabId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "newTab"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "close"
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "list"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "downloads"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "setInputFiles"
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uploadIds": {
+              "minItems": 1,
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "ref",
+            "uploadIds"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "CommandRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "command": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "navigate"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "url"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "back"
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "forward"
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "reload"
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "snapshot"
+                },
+                "maxElements": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "includeHidden": {
+                  "type": "boolean"
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "click"
+                },
+                "ref": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "button": {
+                  "type": "string",
+                  "enum": [
+                    "left",
+                    "right",
+                    "middle"
+                  ]
+                },
+                "doubleClick": {
+                  "type": "boolean"
+                },
+                "modifiers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "Alt",
+                      "Control",
+                      "ControlOrMeta",
+                      "Meta",
+                      "Shift"
+                    ]
+                  }
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "fill"
+                },
+                "ref": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value": {
+                  "type": "string"
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "ref",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "type"
+                },
+                "ref": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "text": {
+                  "type": "string"
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "press"
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "ref": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "modifiers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "Alt",
+                      "Control",
+                      "ControlOrMeta",
+                      "Meta",
+                      "Shift"
+                    ]
+                  }
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "key"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "cuaKeypress"
+                },
+                "keys": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "keys"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "scroll"
+                },
+                "ref": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "cuaScroll"
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "scrollX": {
+                  "type": "number"
+                },
+                "scrollY": {
+                  "type": "number"
+                },
+                "modifiers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "Alt",
+                      "Control",
+                      "ControlOrMeta",
+                      "Meta",
+                      "Shift"
+                    ]
+                  }
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "x",
+                "y",
+                "scrollX",
+                "scrollY"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "screenshot"
+                },
+                "ref": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fullPage": {
+                  "type": "boolean"
+                },
+                "clip": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "width": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "height": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "width",
+                    "height"
+                  ],
+                  "additionalProperties": false
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "getState"
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "hover"
+                },
+                "ref": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "modifiers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "Alt",
+                      "Control",
+                      "ControlOrMeta",
+                      "Meta",
+                      "Shift"
+                    ]
+                  }
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "select"
+                },
+                "ref": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "values": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "ref",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "check"
+                },
+                "ref": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "checked": {
+                  "type": "boolean"
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "ref"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "drag"
+                },
+                "fromRef": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "toRef": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "from": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ],
+                  "additionalProperties": false
+                },
+                "to": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y"
+                  ],
+                  "additionalProperties": false
+                },
+                "modifiers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "Alt",
+                      "Control",
+                      "ControlOrMeta",
+                      "Meta",
+                      "Shift"
+                    ]
+                  }
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "cuaDrag"
+                },
+                "path": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number"
+                      },
+                      "y": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "modifiers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "Alt",
+                      "Control",
+                      "ControlOrMeta",
+                      "Meta",
+                      "Shift"
+                    ]
+                  }
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "path"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "elementInfo"
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "x",
+                "y"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "getDialog"
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "handleDialog"
+                },
+                "accept": {
+                  "type": "boolean"
+                },
+                "promptText": {
+                  "type": "string"
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "accept"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "waitFor"
+                },
+                "selector": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "textGone": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "timeoutMs": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "playwright"
+                },
+                "action": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "const": "domSnapshot"
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "const": "elementInfo"
+                        },
+                        "x": {
+                          "type": "number"
+                        },
+                        "y": {
+                          "type": "number"
+                        },
+                        "includeNonInteractable": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "x",
+                        "y"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "const": "elementScreenshot"
+                        },
+                        "x": {
+                          "type": "number"
+                        },
+                        "y": {
+                          "type": "number"
+                        },
+                        "includeNonInteractable": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "x",
+                        "y"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "const": "waitForLoadState"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "load",
+                            "domcontentloaded",
+                            "networkidle"
+                          ]
+                        },
+                        "timeoutMs": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "const": "waitForURL"
+                        },
+                        "url": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "waitUntil": {
+                          "type": "string",
+                          "enum": [
+                            "load",
+                            "domcontentloaded",
+                            "networkidle",
+                            "commit"
+                          ]
+                        },
+                        "timeoutMs": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "url"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "const": "locator"
+                        },
+                        "selector": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "operation": {
+                          "type": "string",
+                          "enum": [
+                            "allTextContents",
+                            "click",
+                            "count",
+                            "dblclick",
+                            "fill",
+                            "getAttribute",
+                            "innerText",
+                            "isEnabled",
+                            "isVisible",
+                            "press",
+                            "selectOption",
+                            "setChecked",
+                            "textContent",
+                            "waitFor"
+                          ]
+                        },
+                        "value": {},
+                        "attribute": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "checked": {
+                          "type": "boolean"
+                        },
+                        "force": {
+                          "type": "boolean"
+                        },
+                        "button": {
+                          "type": "string",
+                          "enum": [
+                            "left",
+                            "right",
+                            "middle"
+                          ]
+                        },
+                        "modifiers": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "Alt",
+                              "Control",
+                              "ControlOrMeta",
+                              "Meta",
+                              "Shift"
+                            ]
+                          }
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "attached",
+                            "detached",
+                            "visible",
+                            "hidden"
+                          ]
+                        },
+                        "selections": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "value": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "index": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "timeoutMs": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "selector",
+                        "operation"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "action"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "playwrightWaitForTimeout"
+                },
+                "timeoutMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "timeoutMs"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "browserViewportSet"
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 320,
+                  "maximum": 3840
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 320,
+                  "maximum": 2160
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "width",
+                "height"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "browserViewportReset"
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "activateTab"
+                },
+                "tabId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "method",
+                "tabId"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "newTab"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "close"
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "list"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "downloads"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "setInputFiles"
+                },
+                "ref": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uploadIds": {
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "ref",
+                "uploadIds"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "controlGeneration": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "browserGeneration": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "deadlineMs": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 600000
+        },
+        "turnId": {
+          "type": "string",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "requestId",
+        "command",
+        "controlGeneration",
+        "browserGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "CommandResult": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "canGoBack": {
+              "type": "boolean"
+            },
+            "canGoForward": {
+              "type": "boolean"
+            },
+            "scrollX": {
+              "type": "number"
+            },
+            "scrollY": {
+              "type": "number"
+            },
+            "viewportWidth": {
+              "type": "number"
+            },
+            "viewportHeight": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "url",
+            "title",
+            "canGoBack",
+            "canGoForward"
+          ]
+        },
+        "snapshot": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "dom": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "tag": {
+                    "type": "string"
+                  },
+                  "depth": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "inViewport": {
+                    "type": "boolean"
+                  },
+                  "ref": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "attributes": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "tag",
+                  "depth",
+                  "inViewport"
+                ]
+              }
+            },
+            "domTruncated": {
+              "type": "boolean"
+            },
+            "elements": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "ref": {
+                    "type": "string"
+                  },
+                  "tag": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  },
+                  "disabled": {
+                    "type": "boolean"
+                  },
+                  "checked": {
+                    "type": "boolean"
+                  },
+                  "selector": {
+                    "type": "string"
+                  },
+                  "xpath": {
+                    "type": "string"
+                  },
+                  "rect": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number"
+                      },
+                      "y": {
+                        "type": "number"
+                      },
+                      "width": {
+                        "type": "number"
+                      },
+                      "height": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ]
+                  },
+                  "inViewport": {
+                    "type": "boolean"
+                  },
+                  "parentRef": {
+                    "type": "string"
+                  },
+                  "framePath": {
+                    "type": "string"
+                  },
+                  "attributes": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "ref",
+                  "tag",
+                  "selector",
+                  "xpath",
+                  "rect",
+                  "inViewport"
+                ]
+              }
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "url",
+            "title",
+            "elements",
+            "truncated"
+          ]
+        },
+        "image": {
+          "type": "object",
+          "properties": {
+            "base64": {
+              "type": "string"
+            },
+            "mimeType": {
+              "type": "string",
+              "const": "image/png"
+            }
+          },
+          "required": [
+            "base64",
+            "mimeType"
+          ]
+        },
+        "tabs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tabId": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "active": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "tabId",
+              "url",
+              "title",
+              "active"
+            ]
+          }
+        },
+        "tab": {
+          "type": "object",
+          "properties": {
+            "tabId": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "active": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "tabId",
+            "url",
+            "title",
+            "active"
+          ]
+        },
+        "value": {},
+        "element": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string"
+            },
+            "tag": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "disabled": {
+              "type": "boolean"
+            },
+            "checked": {
+              "type": "boolean"
+            },
+            "selector": {
+              "type": "string"
+            },
+            "xpath": {
+              "type": "string"
+            },
+            "rect": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "width": {
+                  "type": "number"
+                },
+                "height": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "width",
+                "height"
+              ]
+            },
+            "inViewport": {
+              "type": "boolean"
+            },
+            "parentRef": {
+              "type": "string"
+            },
+            "framePath": {
+              "type": "string"
+            },
+            "attributes": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "ref",
+            "tag",
+            "selector",
+            "xpath",
+            "rect",
+            "inViewport"
+          ]
+        },
+        "dialog": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "alert",
+                    "confirm",
+                    "prompt",
+                    "beforeunload"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "defaultPrompt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "message"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "downloads": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "tabId": {
+                "type": "string"
+              },
+              "suggestedFilename": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "in_progress",
+                  "completed",
+                  "failed",
+                  "cancelled"
+                ]
+              },
+              "sizeBytes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "suggestedFilename",
+              "url",
+              "state"
+            ]
+          }
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "unauthenticated",
+                "forbidden",
+                "not_found",
+                "invalid_request",
+                "protocol_mismatch",
+                "backend_unavailable",
+                "browser_missing",
+                "engine_unsupported",
+                "capability_unsupported",
+                "website_blocked",
+                "observe_only",
+                "human_control",
+                "private_mode",
+                "session_paused",
+                "stale_control",
+                "stale_browser_generation",
+                "profile_locked",
+                "profile_not_found",
+                "session_expired",
+                "session_terminated",
+                "browser_crashed",
+                "context_closed",
+                "tab_not_found",
+                "ref_not_found",
+                "timeout",
+                "cancelled",
+                "result_unknown",
+                "resource_limit",
+                "duplicate_request",
+                "execution_error"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "sideEffect": {
+              "type": "string",
+              "enum": [
+                "none",
+                "uncertain"
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "retryable"
+          ]
+        },
+        "tabId": {
+          "type": "string"
+        },
+        "openTabIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "control": {
+          "type": "object",
+          "properties": {
+            "controller": {
+              "type": "string",
+              "enum": [
+                "agent",
+                "human",
+                "none"
+              ]
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "paused": {
+              "type": "boolean"
+            },
+            "private": {
+              "type": "boolean"
+            },
+            "controllerConnected": {
+              "type": "boolean"
+            },
+            "humanViewerId": {
+              "type": "string"
+            },
+            "waitingForHuman": {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "type": "string"
+                },
+                "since": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "reason",
+                "since"
+              ]
+            }
+          },
+          "required": [
+            "controller",
+            "generation",
+            "paused",
+            "private",
+            "controllerConnected"
+          ]
+        },
+        "browserGeneration": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "elapsedMs": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "ok",
+        "openTabIds",
+        "control",
+        "browserGeneration",
+        "elapsedMs"
+      ]
+    },
+    "ControlRequest": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "take",
+            "return",
+            "pause",
+            "resume",
+            "enter-private",
+            "exit-private",
+            "request-human",
+            "release-human"
+          ]
+        },
+        "expectedGeneration": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "viewerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "SessionEvent": {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "at": {
+          "type": "number"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "lifecycle",
+            "control",
+            "tabs",
+            "navigation",
+            "dialog",
+            "download",
+            "viewer",
+            "browser"
+          ]
+        },
+        "data": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
+      "required": [
+        "seq",
+        "at",
+        "sessionId",
+        "type",
+        "data"
+      ]
+    },
+    "EventsResponse": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "seq": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "at": {
+                "type": "number"
+              },
+              "sessionId": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "lifecycle",
+                  "control",
+                  "tabs",
+                  "navigation",
+                  "dialog",
+                  "download",
+                  "viewer",
+                  "browser"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "seq",
+              "at",
+              "sessionId",
+              "type",
+              "data"
+            ]
+          }
+        },
+        "nextSeq": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "events",
+        "nextSeq",
+        "truncated"
+      ]
+    },
+    "Profile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string",
+          "enum": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ]
+        },
+        "workspaceIdentity": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "number"
+        },
+        "lastUsedAt": {
+          "type": "number"
+        },
+        "expiresAt": {
+          "type": "number"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "inUse": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "engine",
+        "createdAt",
+        "sizeBytes",
+        "inUse"
+      ]
+    },
+    "ProfileList": {
+      "type": "object",
+      "properties": {
+        "profiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "engine": {
+                "type": "string",
+                "enum": [
+                  "chromium",
+                  "firefox",
+                  "webkit"
+                ]
+              },
+              "workspaceIdentity": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "number"
+              },
+              "lastUsedAt": {
+                "type": "number"
+              },
+              "expiresAt": {
+                "type": "number"
+              },
+              "sizeBytes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "inUse": {
+                "type": "boolean"
+              },
+              "sessionId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "engine",
+              "createdAt",
+              "sizeBytes",
+              "inUse"
+            ]
+          }
+        }
+      },
+      "required": [
+        "profiles"
+      ]
+    },
+    "CreateProfileRequest": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "engine": {
+          "type": "string",
+          "enum": [
+            "chromium",
+            "firefox",
+            "webkit"
+          ]
+        },
+        "workspaceIdentity": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "expiresAt": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "UpdateProfileRequest": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        }
+      },
+      "additionalProperties": false
+    },
+    "ClearProfileRequest": {
+      "type": "object",
+      "properties": {
+        "sites": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "UploadResponse": {
+      "type": "object",
+      "properties": {
+        "uploadId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "uploadId",
+        "name",
+        "sizeBytes"
+      ]
+    },
+    "Diagnostics": {
+      "type": "object",
+      "properties": {
+        "server": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "uptimeMs": {
+              "type": "number"
+            },
+            "rssBytes": {
+              "type": "number"
+            },
+            "heapUsedBytes": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "uptimeMs",
+            "rssBytes",
+            "heapUsedBytes"
+          ]
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "engine": {
+                "type": "string",
+                "enum": [
+                  "chromium",
+                  "firefox",
+                  "webkit"
+                ]
+              },
+              "lifecycle": {
+                "type": "string",
+                "enum": [
+                  "creating",
+                  "ready",
+                  "recovering",
+                  "terminating",
+                  "terminated",
+                  "failed"
+                ]
+              },
+              "controller": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "human",
+                  "none"
+                ]
+              },
+              "private": {
+                "type": "boolean"
+              },
+              "viewers": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "tabs": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "browserGeneration": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "commands": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "commandErrors": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "framesSent": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "framesDropped": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "createdAt": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "id",
+              "engine",
+              "lifecycle",
+              "controller",
+              "private",
+              "viewers",
+              "tabs",
+              "browserGeneration",
+              "commands",
+              "commandErrors",
+              "framesSent",
+              "framesDropped",
+              "createdAt"
+            ]
+          }
+        },
+        "counters": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "recent": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "number"
+              },
+              "level": {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "warn",
+                  "error"
+                ]
+              },
+              "code": {
+                "type": "string"
+              },
+              "sessionId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "level",
+              "code"
+            ]
+          }
+        }
+      },
+      "required": [
+        "server",
+        "sessions",
+        "counters",
+        "recent"
+      ]
+    },
+    "FrameHeader": {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "tabId": {
+          "type": "string"
+        },
+        "viewportWidth": {
+          "type": "number"
+        },
+        "viewportHeight": {
+          "type": "number"
+        },
+        "format": {
+          "type": "string",
+          "const": "jpeg"
+        }
+      },
+      "required": [
+        "seq",
+        "tabId",
+        "viewportWidth",
+        "viewportHeight",
+        "format"
+      ]
+    },
+    "ViewerClientMessage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "input"
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "input": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "mouse"
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "move",
+                        "down",
+                        "up",
+                        "click",
+                        "wheel"
+                      ]
+                    },
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "button": {
+                      "type": "string",
+                      "enum": [
+                        "left",
+                        "right",
+                        "middle"
+                      ]
+                    },
+                    "clickCount": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 3
+                    },
+                    "deltaX": {
+                      "type": "number"
+                    },
+                    "deltaY": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "action",
+                    "x",
+                    "y"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "key"
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "down",
+                        "up",
+                        "press"
+                      ]
+                    },
+                    "key": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 50
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "action",
+                    "key"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 10000
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "touch"
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "tap",
+                        "longpress"
+                      ]
+                    },
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "action",
+                    "x",
+                    "y"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "generation",
+            "input"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stream"
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "maxFps": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60
+            },
+            "quality": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 95
+            },
+            "maxWidth": {
+              "type": "integer",
+              "minimum": 160,
+              "maximum": 3840
+            },
+            "maxHeight": {
+              "type": "integer",
+              "minimum": 160,
+              "maximum": 2160
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "tab"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "select",
+                "new",
+                "close"
+              ]
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "navigate"
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "goto",
+                "back",
+                "forward",
+                "reload"
+              ]
+            },
+            "url": {
+              "type": "string",
+              "maxLength": 8192
+            }
+          },
+          "required": [
+            "type",
+            "generation",
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "ping"
+            },
+            "at": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ViewerServerMessage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "hello"
+            },
+            "viewerId": {
+              "type": "string"
+            },
+            "protocol": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "session": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "engine": {
+                  "type": "string",
+                  "enum": [
+                    "chromium",
+                    "firefox",
+                    "webkit"
+                  ]
+                },
+                "profile": {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "disposable",
+                        "persistent"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "mode"
+                  ]
+                },
+                "labels": {
+                  "type": "object",
+                  "properties": {
+                    "workspaceIdentity": {
+                      "type": "string"
+                    },
+                    "remoteSessionId": {
+                      "type": "string"
+                    },
+                    "agentSessionId": {
+                      "type": "string"
+                    },
+                    "conversation": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "policy": {
+                  "type": "object",
+                  "properties": {
+                    "interaction": {
+                      "type": "string",
+                      "enum": [
+                        "observe",
+                        "interactive"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "interaction"
+                  ]
+                },
+                "lifecycle": {
+                  "type": "string",
+                  "enum": [
+                    "creating",
+                    "ready",
+                    "recovering",
+                    "terminating",
+                    "terminated",
+                    "failed"
+                  ]
+                },
+                "endReason": {
+                  "type": "string",
+                  "enum": [
+                    "requested",
+                    "idle_timeout",
+                    "max_lifetime",
+                    "browser_crashed",
+                    "launch_failed",
+                    "worker_shutdown",
+                    "worker_restarted"
+                  ]
+                },
+                "browserGeneration": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "control": {
+                  "type": "object",
+                  "properties": {
+                    "controller": {
+                      "type": "string",
+                      "enum": [
+                        "agent",
+                        "human",
+                        "none"
+                      ]
+                    },
+                    "generation": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "private": {
+                      "type": "boolean"
+                    },
+                    "controllerConnected": {
+                      "type": "boolean"
+                    },
+                    "humanViewerId": {
+                      "type": "string"
+                    },
+                    "waitingForHuman": {
+                      "type": "object",
+                      "properties": {
+                        "reason": {
+                          "type": "string"
+                        },
+                        "since": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "reason",
+                        "since"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "controller",
+                    "generation",
+                    "paused",
+                    "private",
+                    "controllerConnected"
+                  ]
+                },
+                "viewers": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "activity": {
+                  "type": "string",
+                  "enum": [
+                    "idle",
+                    "agent",
+                    "human"
+                  ]
+                },
+                "tabs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "tabId": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "active": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "tabId",
+                      "url",
+                      "title",
+                      "active"
+                    ]
+                  }
+                },
+                "createdAt": {
+                  "type": "number"
+                },
+                "lastActivityAt": {
+                  "type": "number"
+                },
+                "idleExpiresAt": {
+                  "type": "number"
+                },
+                "expiresAt": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "engine",
+                "profile",
+                "labels",
+                "policy",
+                "lifecycle",
+                "browserGeneration",
+                "control",
+                "viewers",
+                "activity",
+                "tabs",
+                "createdAt",
+                "lastActivityAt"
+              ]
+            },
+            "stream": {
+              "type": "object",
+              "properties": {
+                "maxFps": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "quality": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "maxFps",
+                "quality"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "viewerId",
+            "protocol",
+            "session",
+            "stream"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "session"
+            },
+            "session": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "engine": {
+                  "type": "string",
+                  "enum": [
+                    "chromium",
+                    "firefox",
+                    "webkit"
+                  ]
+                },
+                "profile": {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "disposable",
+                        "persistent"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "mode"
+                  ]
+                },
+                "labels": {
+                  "type": "object",
+                  "properties": {
+                    "workspaceIdentity": {
+                      "type": "string"
+                    },
+                    "remoteSessionId": {
+                      "type": "string"
+                    },
+                    "agentSessionId": {
+                      "type": "string"
+                    },
+                    "conversation": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "policy": {
+                  "type": "object",
+                  "properties": {
+                    "interaction": {
+                      "type": "string",
+                      "enum": [
+                        "observe",
+                        "interactive"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "interaction"
+                  ]
+                },
+                "lifecycle": {
+                  "type": "string",
+                  "enum": [
+                    "creating",
+                    "ready",
+                    "recovering",
+                    "terminating",
+                    "terminated",
+                    "failed"
+                  ]
+                },
+                "endReason": {
+                  "type": "string",
+                  "enum": [
+                    "requested",
+                    "idle_timeout",
+                    "max_lifetime",
+                    "browser_crashed",
+                    "launch_failed",
+                    "worker_shutdown",
+                    "worker_restarted"
+                  ]
+                },
+                "browserGeneration": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "control": {
+                  "type": "object",
+                  "properties": {
+                    "controller": {
+                      "type": "string",
+                      "enum": [
+                        "agent",
+                        "human",
+                        "none"
+                      ]
+                    },
+                    "generation": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "private": {
+                      "type": "boolean"
+                    },
+                    "controllerConnected": {
+                      "type": "boolean"
+                    },
+                    "humanViewerId": {
+                      "type": "string"
+                    },
+                    "waitingForHuman": {
+                      "type": "object",
+                      "properties": {
+                        "reason": {
+                          "type": "string"
+                        },
+                        "since": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "reason",
+                        "since"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "controller",
+                    "generation",
+                    "paused",
+                    "private",
+                    "controllerConnected"
+                  ]
+                },
+                "viewers": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "activity": {
+                  "type": "string",
+                  "enum": [
+                    "idle",
+                    "agent",
+                    "human"
+                  ]
+                },
+                "tabs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "tabId": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "active": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "tabId",
+                      "url",
+                      "title",
+                      "active"
+                    ]
+                  }
+                },
+                "createdAt": {
+                  "type": "number"
+                },
+                "lastActivityAt": {
+                  "type": "number"
+                },
+                "idleExpiresAt": {
+                  "type": "number"
+                },
+                "expiresAt": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "engine",
+                "profile",
+                "labels",
+                "policy",
+                "lifecycle",
+                "browserGeneration",
+                "control",
+                "viewers",
+                "activity",
+                "tabs",
+                "createdAt",
+                "lastActivityAt"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "session"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stream-state"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "active",
+                "suspended-private",
+                "suspended-hidden",
+                "no-page"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "input-rejected"
+            },
+            "error": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "unauthenticated",
+                    "forbidden",
+                    "not_found",
+                    "invalid_request",
+                    "protocol_mismatch",
+                    "backend_unavailable",
+                    "browser_missing",
+                    "engine_unsupported",
+                    "capability_unsupported",
+                    "website_blocked",
+                    "observe_only",
+                    "human_control",
+                    "private_mode",
+                    "session_paused",
+                    "stale_control",
+                    "stale_browser_generation",
+                    "profile_locked",
+                    "profile_not_found",
+                    "session_expired",
+                    "session_terminated",
+                    "browser_crashed",
+                    "context_closed",
+                    "tab_not_found",
+                    "ref_not_found",
+                    "timeout",
+                    "cancelled",
+                    "result_unknown",
+                    "resource_limit",
+                    "duplicate_request",
+                    "execution_error"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "retryable": {
+                  "type": "boolean"
+                },
+                "sideEffect": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "uncertain"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "retryable"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "error"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "pong"
+            },
+            "at": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "error"
+            },
+            "error": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "unauthenticated",
+                    "forbidden",
+                    "not_found",
+                    "invalid_request",
+                    "protocol_mismatch",
+                    "backend_unavailable",
+                    "browser_missing",
+                    "engine_unsupported",
+                    "capability_unsupported",
+                    "website_blocked",
+                    "observe_only",
+                    "human_control",
+                    "private_mode",
+                    "session_paused",
+                    "stale_control",
+                    "stale_browser_generation",
+                    "profile_locked",
+                    "profile_not_found",
+                    "session_expired",
+                    "session_terminated",
+                    "browser_crashed",
+                    "context_closed",
+                    "tab_not_found",
+                    "ref_not_found",
+                    "timeout",
+                    "cancelled",
+                    "result_unknown",
+                    "resource_limit",
+                    "duplicate_request",
+                    "execution_error"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "retryable": {
+                  "type": "boolean"
+                },
+                "sideEffect": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "uncertain"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "retryable"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "error"
+          ]
+        }
+      ]
+    }
+  }
+}
