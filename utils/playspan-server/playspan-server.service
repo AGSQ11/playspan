@@ -1,0 +1,50 @@
+# PlaySpan browser service. Install guide: PLAYSPAN-SERVER.md, section "Debian or Ubuntu quick start".
+# Copy to /etc/systemd/system/playspan-server.service, then: systemctl daemon-reload; systemctl enable --now playspan-server
+
+[Unit]
+Description=PlaySpan browser service
+Documentation=https://github.com/AGSQ11/playspan/blob/main/PLAYSPAN-SERVER.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=playspan
+Group=playspan
+WorkingDirectory=/var/lib/playspan
+Environment=PLAYSPAN_SERVER_DATA_DIR=/var/lib/playspan
+Environment=PLAYWRIGHT_BROWSERS_PATH=/var/lib/playspan/browsers
+EnvironmentFile=-/etc/playspan/playspan-server.env
+ExecStart=/usr/bin/node /opt/playspan/packages/playwright-core/lib/entry/playspanServer.js
+# SIGTERM ends every browser session cleanly (disposable profiles are deleted, profile locks released).
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=5
+
+# Resource limits of the whole worker (all browsers together). Tune to the host.
+MemoryMax=4G
+CPUQuota=200%
+TasksMax=1024
+
+# Least privilege. Chromium's sandbox uses unprivileged user namespaces, so RestrictNamespaces stays unset.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/playspan
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+
+# Network policy at the worker boundary: the browsers cannot reach private networks or the cloud metadata address,
+# even through a DNS name that resolves there (the in-process check cannot see DNS rebinding; this rule can).
+# Loopback stays open so that CodeSpan on this host can reach the API. Remove a range only for a site you trust.
+IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10
+
+[Install]
+WantedBy=multi-user.target

@@ -28,6 +28,7 @@ export type StreamViewer = {
   sendFrame(frame: Buffer): void;
   framesSent: number;
   framesDropped: number;
+  lastFrameAt?: number;
 };
 
 type Frame = { tabId: string, message: Buffer };
@@ -133,10 +134,14 @@ export class StreamHub {
         size: { width: wanted.width, height: wanted.height },
         quality: wanted.quality,
         fps: wanted.fps,
-        onFrame: ({ data, viewportWidth, viewportHeight }) => {
+        onFrame: async ({ data, viewportWidth, viewportHeight }) => {
           if (this._running?.page !== wanted.page)
             return;
           this._onFrame(tabId, data, viewportWidth, viewportHeight);
+          // The engine sends the next frame only after this one is acknowledged, and the acknowledgement follows
+          // this promise. Waiting out the frame interval here limits production at the source: the screencast `fps`
+          // option alone did not limit live frames (measured 60 fps with fps=5).
+          await new Promise(resolve => setTimeout(resolve, Math.round(1000 / wanted.fps)));
         },
       });
     } catch {
@@ -150,9 +155,17 @@ export class StreamHub {
     this.framesProduced++;
     const frame: Frame = { tabId, message: encodeFrame({ seq: ++this._seq, tabId, viewportWidth, viewportHeight }, jpeg) };
     this._latest = frame;
+    const now = Date.now();
     for (const viewer of this._viewers.values()) {
       if (!viewer.visible || !this._eligible(viewer))
         continue;
+      // A viewer that asked for fewer frames than another one skips frames that come too soon for it.
+      const interval = 1000 / Math.min(this._limits.maxFps, viewer.maxFps ?? this._limits.maxFps);
+      if (viewer.lastFrameAt !== undefined && now - viewer.lastFrameAt < interval * 0.9) {
+        viewer.framesDropped++;
+        continue;
+      }
+      viewer.lastFrameAt = now;
       if (viewer.bufferedAmount() > maxBufferedBytes) {
         if (this._pending.has(viewer.id))
           viewer.framesDropped++;
