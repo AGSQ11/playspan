@@ -130,7 +130,8 @@ from the controlling viewer.
   the session stays paused, and its idle timer ends it.
 
 Timers: idle (no command, no input, no viewer) ends the session after `idleTimeoutMs`; every session ends after
-`maxLifetimeMs`. A crashed browser starts again at most twice in ten minutes; the person keeps control across it.
+`maxLifetimeMs`. A crashed headless browser starts again at most twice in ten minutes; the person keeps control across
+it. A headed session ends instead (`browser_closed`).
 
 ## Ownership of resources
 
@@ -319,7 +320,9 @@ the whole worker (memory, CPU, processes) are systemd's `MemoryMax=`, `CPUQuota=
 With `--headed` every session has a real browser window. On Linux the server needs `DISPLAY` or `WAYLAND_DISPLAY`;
 without one, `GET /v1/server` reports `display_unavailable` and creating a session is refused with that code. On a
 host without a screen, start a virtual display for the service (for example `Xvfb -displayfd 3 -nolisten tcp`) and pass
-its `DISPLAY`. Headless sessions use the `chromium-headless-shell` build; headed sessions use the full `chromium` build,
+its `DISPLAY`. A headed session ends with `browser_closed` when its browser stops (the person closed the last window,
+or it crashed) instead of opening a new window. `POST /v1/sessions/:id/window/show` brings the window with the active
+tab to the front (feature `window` in `GET /v1/server`). Headless sessions use the `chromium-headless-shell` build; headed sessions use the full `chromium` build,
 and each mode checks for its own build. The window is sized to hold the session viewport plus the toolbar.
 
 An application that ships PlaySpan Server packs the runtime with `node utils/build/pack-playspan-runtime.js [--out

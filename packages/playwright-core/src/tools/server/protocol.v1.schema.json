@@ -536,7 +536,8 @@
             "browser_crashed",
             "launch_failed",
             "worker_shutdown",
-            "worker_restarted"
+            "worker_restarted",
+            "browser_closed"
           ]
         },
         "browserGeneration": {
@@ -766,7 +767,8 @@
                   "browser_crashed",
                   "launch_failed",
                   "worker_shutdown",
-                  "worker_restarted"
+                  "worker_restarted",
+                  "browser_closed"
                 ]
               },
               "browserGeneration": {
@@ -4889,7 +4891,8 @@
                     "browser_crashed",
                     "launch_failed",
                     "worker_shutdown",
-                    "worker_restarted"
+                    "worker_restarted",
+                    "browser_closed"
                   ]
                 },
                 "browserGeneration": {
@@ -5149,7 +5152,8 @@
                     "browser_crashed",
                     "launch_failed",
                     "worker_shutdown",
-                    "worker_restarted"
+                    "worker_restarted",
+                    "browser_closed"
                   ]
                 },
                 "browserGeneration": {

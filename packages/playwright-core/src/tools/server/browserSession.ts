@@ -164,6 +164,14 @@ export class BrowserSession {
   private _onContextClosed(context: playwright.BrowserContext) {
     if (this._context !== context || this._terminating)
       return;
+    // A headed browser also stops when the person closes its last window, which looks the same as a crash from
+    // here. Starting it again would open a window the person just closed, so a headed session ends instead.
+    if (!this._config.headless) {
+      this._context = undefined;
+      this.events.push('browser', { state: 'closed', browserGeneration: this._browserGeneration });
+      void this.terminate('browser_closed');
+      return;
+    }
     this._context = undefined;
     for (const tab of this._tabs.values())
       forgetPageRefs(tab.page);
@@ -680,6 +688,14 @@ export class BrowserSession {
     });
     this._touch();
     await chooser.setFiles(files);
+  }
+
+  // Brings the window of a headed browser, with the active tab, to the front of the person's screen.
+  async showWindow() {
+    this._assertReady();
+    if (this._config.headless)
+      throw new PlaySpanError('capability_unsupported', 'This worker runs headless browsers; there is no window to show');
+    await this._tab().page.bringToFront();
   }
 
   listDownloads(): Download[] {

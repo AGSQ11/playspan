@@ -61,16 +61,24 @@ test.skip(({ mcpBrowser }) => !!mcpBrowser && mcpBrowser !== 'chromium', 'The he
 
 const secret = 'SYNTHETIC-WINDOW-SECRET-4410';
 
+// xdotool exits with 1 when no window matches.
+function searchWindows(name: string): string[] {
+  try {
+    return execFileSync('xdotool', ['search', '--name', name], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 function windowFor(title: string): string {
-  const ids = execFileSync('xdotool', ['search', '--name', title], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
+  const ids = searchWindows(title);
   if (!ids.length)
     throw new Error(`No window shows "${title}"`);
   return ids[ids.length - 1];
 }
 
 function windowNames(prefix: string): string[] {
-  const ids = execFileSync('xdotool', ['search', '--name', prefix], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
-  return ids.map(id => execFileSync('xdotool', ['getwindowname', id], { encoding: 'utf8' }).trim().replace(/ - .*$/, ''));
+  return searchWindows(prefix).map(id => execFileSync('xdotool', ['getwindowname', id], { encoding: 'utf8' }).trim().replace(/ - .*$/, ''));
 }
 
 // Clicks inside the page area of the window: below the browser toolbar, inside the viewport.
@@ -233,4 +241,50 @@ test('keeps text typed at the window during private mode out of agent results', 
     expect(JSON.stringify(result.body)).not.toContain(secret);
   }
   expect(results[0].body.snapshot.elements.find((element: any) => element.name === 'User').value).toBe('[hidden]');
+});
+
+test('ends a headed session when the person closes its window', async ({ playspan, server }) => {
+  test.skip(!hasXdotool(), 'needs X11 and xdotool');
+  const title = 'window-close-' + Date.now();
+  server.setContent('/close', `<title>${title}</title><div style="position:fixed;inset:0">close</div>`, 'text/html');
+  const session = await playspan.createSession();
+  await playspan.command(session, { method: 'navigate', url: server.PREFIX + '/close' });
+  const viewer = await playspan.viewer(session.id);
+  clickWindow(title);
+  execFileSync('xdotool', ['key', 'ctrl+shift+w']);
+  await expect.poll(async () => (await playspan.call('GET', `/v1/sessions/${session.id}`)).body.lifecycle, { timeout: 15000 }).toBe('terminated');
+  const state = await playspan.call('GET', `/v1/sessions/${session.id}`);
+  expect(state.body.endReason).toBe('browser_closed');
+  // No new window was opened for the session.
+  expect(searchWindows(title)).toEqual([]);
+  await viewer.waitForMessage(message => message.type === 'session' && message.session.endReason === 'browser_closed');
+});
+
+test('brings the session window to the front on request', async ({ startPlaySpan, server }) => {
+  test.skip(!hasXdotool(), 'needs X11 and xdotool');
+  const run = `show-${Date.now()}`;
+  server.setContent(`/${run}-first`, `<title>${run}-first</title>`, 'text/html');
+  server.setContent(`/${run}-second`, `<title>${run}-second</title>`, 'text/html');
+  const playspan = await startPlaySpan({ focusPolicy: 'never' });
+  const session = await playspan.createSession();
+  const first = await playspan.command(session, { method: 'newTab' });
+  await playspan.command(session, { method: 'navigate', url: `${server.PREFIX}/${run}-first`, tabId: first.body.tab.tabId });
+  const second = await playspan.command(session, { method: 'newTab' });
+  await playspan.command(session, { method: 'navigate', url: `${server.PREFIX}/${run}-second`, tabId: second.body.tab.tabId });
+  await playspan.command(session, { method: 'activateTab', tabId: first.body.tab.tabId });
+  await expect.poll(() => windowNames(run)).toEqual([`${run}-second`]);
+  const shown = await playspan.call('POST', `/v1/sessions/${session.id}/window/show`);
+  expect(shown.body).toEqual({ shown: true });
+  await expect.poll(() => windowNames(run)).toEqual([`${run}-first`]);
+  const info = await playspan.call('GET', '/v1/server');
+  expect(info.body.features).toContain('window');
+});
+
+test('has no window to show when headless', async ({ startPlaySpan }) => {
+  const playspan = await startPlaySpan({ headless: true });
+  const session = await playspan.createSession();
+  const shown = await playspan.call('POST', `/v1/sessions/${session.id}/window/show`);
+  expect(shown.status).toBe(400);
+  expect(shown.body.error.code).toBe('capability_unsupported');
+  expect((await playspan.call('GET', '/v1/server')).body.features).not.toContain('window');
 });

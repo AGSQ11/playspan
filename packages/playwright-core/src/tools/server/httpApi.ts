@@ -110,7 +110,7 @@ export function serverInfo(context: ApiContext): ServerInfo {
     protocol: { name: protocolName, current: protocolVersion, supported: supportedProtocolVersions },
     server: { id: context.serverId, name: context.config.serverName, version: context.version, ...(context.config.location ? { location: context.config.location } : {}), startedAt: context.startedAt },
     engines,
-    features: ['sessions', 'commands', 'control', 'private-mode', 'viewer', 'events', 'profiles', 'profile-site-clear', 'uploads', 'downloads', 'diagnostics', 'network-policy'],
+    features: ['sessions', 'commands', 'control', 'private-mode', 'viewer', 'events', 'profiles', 'profile-site-clear', 'uploads', 'downloads', 'diagnostics', 'network-policy', ...(context.config.headless ? [] : ['window'])],
     limits: {
       maxSessions: context.config.limits.maxSessions,
       maxSessionsPerSubject: context.config.limits.maxSessionsPerSubject,
@@ -173,6 +173,11 @@ route('POST', /^\/v1\/sessions\/([\w-]+)\/control$/, async (context, caller, req
   const body = await readJson(request, controlRequestSchema);
   // Every viewer of a session belongs to the session's owner (only the owner can attach one).
   return await session.applyControl(body, new Set(session.viewerIds()));
+});
+
+route('POST', /^\/v1\/sessions\/([\w-]+)\/window\/show$/, async (context, caller, _request, [id]) => {
+  await context.sessions.get(caller, id).showWindow();
+  return { shown: true };
 });
 
 route('GET', /^\/v1\/sessions\/([\w-]+)\/events$/, async (context, caller, _request, [id], url) => {

@@ -153,6 +153,8 @@ export const endReasonSchema = z.enum([
   'launch_failed',
   'worker_shutdown',
   'worker_restarted',
+  // A headed browser stopped while nobody ended the session: the person closed its window (or it crashed).
+  'browser_closed',
 ]);
 export type EndReason = z.infer<typeof endReasonSchema>;
 
