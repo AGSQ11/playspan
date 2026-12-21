@@ -37,8 +37,13 @@ export { generateHelp, generateHelpJSON, generateReadme } from './cli-daemon/hel
 export { decorateProgram as decorateCliDaemonProgram, initWorkspace } from './cli-daemon/program';
 export { allSkills, installSkills } from './utils/installSkills';
 export { openDashboardApp, openDashboardForContext } from './dashboard/dashboardApp';
+export { decoratePlaySpanServerCommand } from './server/program';
+export { startPlaySpanServer } from './server/playspanServer';
+export { protocolJSONSchema as playspanProtocolJSONSchema } from './server/protocol';
 
 export type { ContextConfig } from './backend/context';
+export type { PlaySpanServerHandle } from './server/playspanServer';
+export type { PlaySpanServerOptions } from './server/config';
 export type { CallToolRequest, CallToolResult, Tool } from './backend/tool';
 export type { ClientInfo } from './utils/mcp/server';
 export type { FullConfig } from './mcp/config';

@@ -9,6 +9,7 @@
 ../server/trace/viewer/
 ../tools/cli-client/program.ts
 ../tools/mcp/program.ts
+../tools/server/program.ts
 ../tools/trace/traceCli.ts
 node_modules/commander
 node_modules/debug
