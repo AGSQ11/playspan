@@ -601,10 +601,10 @@ export function protocolJSONSchema(): Record<string, unknown> {
     definitions[name] = json;
   }
   return {
-    $schema: 'https://json-schema.org/draft/2020-12/schema',
-    $id: `https://github.com/AGSQ11/playspan/protocol/${protocolName}.v${protocolVersion}.schema.json`,
-    title: `PlaySpan browser service protocol v${protocolVersion}`,
+    '$schema': 'https://json-schema.org/draft/2020-12/schema',
+    '$id': `https://github.com/AGSQ11/playspan/protocol/${protocolName}.v${protocolVersion}.schema.json`,
+    'title': `PlaySpan browser service protocol v${protocolVersion}`,
     'x-protocol': { name: protocolName, version: protocolVersion },
-    $defs: definitions,
+    '$defs': definitions,
   };
 }

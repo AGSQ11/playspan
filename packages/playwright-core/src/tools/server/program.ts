@@ -18,6 +18,7 @@
 
 import path from 'path';
 
+import { gracefullyProcessExitDoNotHang } from '@utils/processLauncher';
 import { createClientToken, revokeClientToken } from './auth';
 import { defaultDataDir } from './config';
 import { startPlaySpanServer } from './playspanServer';
@@ -69,7 +70,7 @@ export function decoratePlaySpanServerCommand(command: Command) {
             return;
           stopping = true;
           console.error('PlaySpan server stopping');
-          void handle.close().then(() => process.exit(0), () => process.exit(1));
+          void handle.close().then(() => gracefullyProcessExitDoNotHang(0), () => gracefullyProcessExitDoNotHang(1));
         };
         process.on('SIGINT', stop);
         process.on('SIGTERM', stop);
