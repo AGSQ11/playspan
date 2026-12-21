@@ -29,6 +29,7 @@ import { runTraceInBrowser, runTraceViewerApp } from '../server/trace/viewer/tra
 import { screenshot, pdf } from './browserActions';
 import { program as cliProgram } from '../tools/cli-client/program';
 import { decorateMCPCommand } from '../tools/mcp/program';
+import { decoratePlaySpanServerCommand } from '../tools/server/program';
 
 import type { TraceViewerServerOptions } from '../server/trace/viewer/traceViewer';
 import type { Command } from 'commander';
@@ -250,6 +251,10 @@ export function decorateProgram(program: Command) {
   decorateMCPCommand(program
       .command('mcp')
       .description('run the Playwright MCP server'));
+
+  decoratePlaySpanServerCommand(program
+      .command('playspan-server')
+      .description('run the PlaySpan browser service for remote clients such as CodeSpan'));
 }
 
 function logErrorAndExit(e: Error) {

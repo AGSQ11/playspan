@@ -652,6 +652,7 @@ steps.push(new EsbuildStep({
     filePath('packages/playwright-core/src/entry/dashboardApp.ts'),
     filePath('packages/playwright-core/src/entry/mcp.ts'),
     filePath('packages/playwright-core/src/entry/oopBrowserDownload.ts'),
+    filePath('packages/playwright-core/src/entry/playspanServer.ts'),
 
     // CLI client tools, should be a separate bundle.
     filePath('packages/playwright-core/src/tools/cli-client/*.ts'),

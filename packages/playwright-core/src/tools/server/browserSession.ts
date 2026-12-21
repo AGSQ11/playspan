@@ -1,0 +1,826 @@
+/**
+ * Copyright (c) Microsoft Corporation.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+
+import { PlaySpanError, toPlaySpanError } from './errors';
+import { executePageCommand, isReadOnlyCommand } from './pageCommands';
+import { forgetPageRefs, privateInputAttribute, resolveSnapshotElement } from './pageSnapshot';
+import { agentCommandRefusal, applyControlTransition, humanInputRefusal, initialControlState } from './sessionControl';
+import { SessionEventLog } from './sessionEvents';
+import { StreamHub } from './streamHub';
+import { launchSessionContext } from './browserLauncher';
+
+import type * as playwright from '../../..';
+import type { PlaySpanServerConfig } from './config';
+import type { NetworkPolicy } from './networkPolicy';
+import type { ProfileLease } from './profiles';
+import type { Command, CommandRequest, CommandResult, ControlRequest, ControlState, Download, EndReason, Engine, Lifecycle, Session, SessionLabels, TabSummary, ViewerInput } from './protocol';
+import type { StreamViewer } from './streamHub';
+
+type Tab = { id: string, page: playwright.Page, dialog?: playwright.Dialog };
+type InFlight = { controller: AbortController, mutating: boolean, startedAt: number };
+type Upload = { id: string, name: string, path: string, sizeBytes: number };
+
+export type SessionViewer = StreamViewer & {
+  sendJSON(message: unknown): void;
+  close(code: number, reason: string): void;
+};
+
+export type SessionInit = {
+  id: string;
+  ownerKey: string;
+  engine: Engine;
+  name?: string;
+  labels: SessionLabels;
+  interaction: 'observe' | 'interactive';
+  viewport: { width: number, height: number };
+  idleTimeoutMs: number;
+  maxLifetimeMs: number;
+  profile: { mode: 'disposable' } | { mode: 'persistent', lease: ProfileLease };
+  sessionDir: string;
+};
+
+const maxRecoveries = 2;
+const recoveryWindowMs = 10 * 60_000;
+const closeTimeoutMs = 10_000;
+
+export class BrowserSession {
+  readonly id: string;
+  readonly ownerKey: string;
+  readonly engine: Engine;
+  readonly events: SessionEventLog;
+  readonly createdAt = Date.now();
+  private _config: PlaySpanServerConfig;
+  private _network: NetworkPolicy;
+  private _init: SessionInit;
+  private _lifecycle: Lifecycle = 'creating';
+  private _endReason: EndReason | undefined;
+  private _browserGeneration = 0;
+  private _control: ControlState = initialControlState();
+  private _context: playwright.BrowserContext | undefined;
+  private _tabs = new Map<string, Tab>();
+  private _activeTabId: string | undefined;
+  private _inFlight = new Map<string, InFlight>();
+  private _viewers = new Map<string, SessionViewer>();
+  private _downloads = new Map<string, Download & { path?: string }>();
+  private _uploads = new Map<string, Upload>();
+  private _lastActivityAt = Date.now();
+  private _activity: 'idle' | 'agent' | 'human' = 'idle';
+  private _idleTimer: NodeJS.Timeout | undefined;
+  private _lifetimeTimer: NodeJS.Timeout | undefined;
+  private _waitingTimer: NodeJS.Timeout | undefined;
+  private _recoveries: number[] = [];
+  private _terminating: Promise<void> | undefined;
+  private _onEnded: (session: BrowserSession) => void;
+  // Text the person typed during private mode, kept in memory only and removed from every agent result for
+  // the rest of the session. The field marks cover the normal case; this also covers a page that moves a typed
+  // value into a new element, the address bar or the title.
+  private _privateTexts = new Set<string>();
+  private _privateTyping = '';
+  readonly stream: StreamHub;
+  readonly counters = { commands: 0, commandErrors: 0, humanInputs: 0 };
+
+  constructor(init: SessionInit, config: PlaySpanServerConfig, network: NetworkPolicy, onEnded: (session: BrowserSession) => void) {
+    this.id = init.id;
+    this.ownerKey = init.ownerKey;
+    this.engine = init.engine;
+    this._init = init;
+    this._config = config;
+    this._network = network;
+    this._onEnded = onEnded;
+    this.events = new SessionEventLog(init.id);
+    this.stream = new StreamHub(config.stream, viewer => this._mayReceiveFrames(viewer.id));
+  }
+
+  get lifecycle(): Lifecycle {
+    return this._lifecycle;
+  }
+
+  get control(): ControlState {
+    return this._control;
+  }
+
+  get profileId(): string | undefined {
+    return this._init.profile.mode === 'persistent' ? this._init.profile.lease.profile.id : undefined;
+  }
+
+  async start() {
+    try {
+      await this._launch();
+      this._setLifecycle('ready');
+      this._lifetimeTimer = setTimeout(() => void this.terminate('max_lifetime'), this._init.maxLifetimeMs);
+      this._touch();
+    } catch (error) {
+      await this.terminate('launch_failed');
+      throw toPlaySpanError(error, 'backend_unavailable');
+    }
+  }
+
+  private async _launch() {
+    const userDataDir = this._init.profile.mode === 'persistent' ? this._init.profile.lease.userDataDir : path.join(this._init.sessionDir, 'user-data');
+    const context = await launchSessionContext(this._config, {
+      engine: this.engine,
+      userDataDir,
+      downloadsPath: path.join(this._init.sessionDir, 'downloads'),
+      viewport: this._init.viewport,
+    });
+    await this._network.install(context);
+    this._browserGeneration += 1;
+    this._context = context;
+    this._tabs.clear();
+    this._activeTabId = undefined;
+    for (const page of context.pages())
+      this._registerPage(page);
+    context.on('page', page => this._registerPage(page));
+    context.on('close', () => this._onContextClosed(context));
+    if (!this._tabs.size)
+      this._registerPage(await context.newPage());
+    this._updateStreamPage();
+  }
+
+  private _onContextClosed(context: playwright.BrowserContext) {
+    if (this._context !== context || this._terminating)
+      return;
+    this._context = undefined;
+    for (const tab of this._tabs.values())
+      forgetPageRefs(tab.page);
+    this._tabs.clear();
+    this.stream.setPage(undefined, undefined);
+    this.events.push('browser', { state: 'crashed', browserGeneration: this._browserGeneration });
+    void this._recover();
+  }
+
+  // A crashed browser is started again on the same profile. A persistent profile keeps what the browser had
+  // written to disk; a disposable profile keeps its folder, but every page and in-memory state is gone. The
+  // control state is kept: a session a person controlled does not go to the agent because the browser crashed.
+  private async _recover() {
+    const now = Date.now();
+    this._recoveries = this._recoveries.filter(at => now - at < recoveryWindowMs);
+    for (const inFlight of this._inFlight.values())
+      inFlight.controller.abort(new PlaySpanError('browser_crashed', 'The browser stopped while the command ran', { sideEffect: inFlight.mutating ? 'uncertain' : 'none' }));
+    if (this._recoveries.length >= maxRecoveries) {
+      await this.terminate('browser_crashed');
+      return;
+    }
+    this._recoveries.push(now);
+    this._setLifecycle('recovering');
+    try {
+      await this._launch();
+      this._setLifecycle('ready');
+      this.events.push('browser', { state: 'restarted', browserGeneration: this._browserGeneration, memoryStateLost: true });
+    } catch {
+      await this.terminate('browser_crashed');
+    }
+  }
+
+  private _registerPage(page: playwright.Page): Tab {
+    const existing = [...this._tabs.values()].find(tab => tab.page === page);
+    if (existing)
+      return existing;
+    const tab: Tab = { id: 'tab_' + crypto.randomBytes(9).toString('base64url'), page };
+    this._tabs.set(tab.id, tab);
+    this._activeTabId ??= tab.id;
+    page.on('dialog', dialog => {
+      tab.dialog = dialog;
+      this.events.push('dialog', { tabId: tab.id, type: dialog.type() });
+    });
+    page.on('framenavigated', frame => {
+      if (frame !== page.mainFrame())
+        return;
+      // While a person signs in privately the address can carry codes; only the tab changes are recorded.
+      this.events.push('navigation', this._control.private ? { tabId: tab.id } : { tabId: tab.id, origin: safeOrigin(page.url()) });
+      this._broadcastSession();
+    });
+    page.on('download', download => void this._trackDownload(tab.id, download));
+    page.on('close', () => {
+      this._tabs.delete(tab.id);
+      forgetPageRefs(page);
+      if (this._activeTabId === tab.id) {
+        this._activeTabId = [...this._tabs.keys()].at(-1);
+        this._updateStreamPage();
+      }
+      this.events.push('tabs', { closed: tab.id });
+      this._broadcastSession();
+    });
+    this.events.push('tabs', { opened: tab.id });
+    this._broadcastSession();
+    return tab;
+  }
+
+  private async _trackDownload(tabId: string, download: playwright.Download) {
+    const id = 'dl_' + crypto.randomBytes(9).toString('base64url');
+    const entry: Download & { path?: string } = { id, tabId, suggestedFilename: safeFileName(download.suggestedFilename()), url: this._control.private ? '' : download.url(), state: 'in_progress' };
+    this._downloads.set(id, entry);
+    this.events.push('download', { id, state: 'in_progress' });
+    try {
+      const target = path.join(this._init.sessionDir, 'downloads', id);
+      await download.saveAs(target);
+      const stat = await fs.promises.stat(target);
+      entry.path = target;
+      entry.sizeBytes = stat.size;
+      entry.state = 'completed';
+    } catch (error) {
+      entry.state = 'failed';
+      entry.error = toPlaySpanError(error).message;
+    }
+    this.events.push('download', { id, state: entry.state });
+  }
+
+  private _tab(tabId?: string): Tab {
+    if (tabId) {
+      const tab = this._tabs.get(tabId);
+      if (!tab || tab.page.isClosed())
+        throw new PlaySpanError('tab_not_found', `Tab "${tabId}" does not exist in this session`);
+      return tab;
+    }
+    const active = this._activeTabId ? this._tabs.get(this._activeTabId) : undefined;
+    if (active && !active.page.isClosed())
+      return active;
+    const fallback = [...this._tabs.values()].find(tab => !tab.page.isClosed());
+    if (!fallback)
+      throw new PlaySpanError('tab_not_found', 'The session has no open tab; open one with newTab');
+    return fallback;
+  }
+
+  private _updateStreamPage() {
+    const tab = this._activeTabId ? this._tabs.get(this._activeTabId) : undefined;
+    this.stream.setPage(tab?.id, tab?.page);
+  }
+
+  private async _tabSummaries(): Promise<TabSummary[]> {
+    const tabs: TabSummary[] = [];
+    for (const tab of this._tabs.values()) {
+      if (tab.page.isClosed())
+        continue;
+      tabs.push({
+        tabId: tab.id,
+        url: tab.page.url(),
+        title: await tab.page.title().catch(() => ''),
+        active: tab.id === this._activeTabId,
+      });
+    }
+    return tabs;
+  }
+
+  async describe(): Promise<Session> {
+    return {
+      id: this.id,
+      ...(this._init.name ? { name: this._init.name } : {}),
+      engine: this.engine,
+      profile: this._init.profile.mode === 'persistent'
+        ? { mode: 'persistent', id: this._init.profile.lease.profile.id, name: this._init.profile.lease.profile.name }
+        : { mode: 'disposable' },
+      labels: { ...this._init.labels },
+      policy: { interaction: this._init.interaction },
+      lifecycle: this._lifecycle,
+      ...(this._endReason ? { endReason: this._endReason } : {}),
+      browserGeneration: this._browserGeneration,
+      control: { ...this._control },
+      viewers: this._viewers.size,
+      activity: this._activity,
+      // Private mode hides the addresses and titles from everyone but the person who signs in.
+      tabs: this._control.private ? (await this._tabSummaries()).map(tab => ({ ...tab, url: '', title: '' })) : await this._tabSummaries(),
+      createdAt: this.createdAt,
+      lastActivityAt: this._lastActivityAt,
+      ...(this._idleTimer ? { idleExpiresAt: this._lastActivityAt + this._init.idleTimeoutMs } : {}),
+      expiresAt: this.createdAt + this._init.maxLifetimeMs,
+    };
+  }
+
+  private _setLifecycle(lifecycle: Lifecycle) {
+    this._lifecycle = lifecycle;
+    this.events.push('lifecycle', { lifecycle, ...(this._endReason ? { endReason: this._endReason } : {}) });
+    this._broadcastSession();
+  }
+
+  private _broadcastScheduled = false;
+  private _broadcastSession() {
+    if (this._broadcastScheduled || !this._viewers.size)
+      return;
+    this._broadcastScheduled = true;
+    setTimeout(async () => {
+      this._broadcastScheduled = false;
+      const session = await this.describe().catch(() => undefined);
+      if (!session)
+        return;
+      for (const viewer of this._viewers.values()) {
+        // A viewer that may not see the page during private mode also gets no tab list.
+        viewer.sendJSON({ type: 'session', session: this._mayReceiveFrames(viewer.id) ? session : { ...session, tabs: [] } });
+      }
+    }, 50);
+  }
+
+  private _touch() {
+    this._lastActivityAt = Date.now();
+    if (this._idleTimer)
+      clearTimeout(this._idleTimer);
+    this._idleTimer = undefined;
+    // A watched session or a running command is not idle.
+    if (this._viewers.size || this._inFlight.size || this._lifecycle !== 'ready')
+      return;
+    this._idleTimer = setTimeout(() => void this.terminate('idle_timeout'), this._init.idleTimeoutMs);
+  }
+
+  private _assertReady() {
+    if (this._lifecycle === 'terminated' || this._lifecycle === 'terminating' || this._lifecycle === 'failed')
+      throw new PlaySpanError('session_terminated', `The browser session ended${this._endReason ? ` (${this._endReason})` : ''}`);
+    if (this._lifecycle !== 'ready')
+      throw new PlaySpanError('backend_unavailable', `The browser session is ${this._lifecycle}; try again shortly`);
+  }
+
+  private async _result(partial: Partial<CommandResult> & { ok: boolean }, startedAt: number, tabId?: string): Promise<CommandResult> {
+    return {
+      ...partial,
+      ...(tabId ? { tabId } : {}),
+      openTabIds: [...this._tabs.keys()],
+      control: { ...this._control },
+      browserGeneration: this._browserGeneration,
+      elapsedMs: Date.now() - startedAt,
+    };
+  }
+
+  async execute(request: CommandRequest): Promise<CommandResult> {
+    const startedAt = Date.now();
+    this._assertReady();
+    if (request.browserGeneration !== this._browserGeneration)
+      throw new PlaySpanError('stale_browser_generation', `The browser restarted (generation ${this._browserGeneration}); tabs and refs of generation ${request.browserGeneration} are gone`);
+    const refusal = agentCommandRefusal(this._control, request.controlGeneration);
+    if (refusal)
+      throw refusal;
+    const mutating = !isReadOnlyCommand(request.command);
+    if (mutating && this._init.interaction === 'observe')
+      throw new PlaySpanError('observe_only', 'This session is observe-only; the agent may read pages but not act on them');
+    if (this._inFlight.has(request.requestId))
+      throw new PlaySpanError('duplicate_request', `Request "${request.requestId}" is already running`);
+    if (this._inFlight.size >= this._config.limits.maxConcurrentCommandsPerSession)
+      throw new PlaySpanError('resource_limit', 'Too many commands are running in this session');
+
+    const generation = this._control.generation;
+    const controller = new AbortController();
+    const deadlineMs = Math.min(request.deadlineMs ?? this._config.limits.commandDeadlineMs, this._config.limits.commandDeadlineMs);
+    const deadline = setTimeout(() => controller.abort(new PlaySpanError('timeout', `The command did not finish within ${deadlineMs} ms; it may have taken effect`, { sideEffect: mutating ? 'uncertain' : 'none' })), deadlineMs);
+    this._inFlight.set(request.requestId, { controller, mutating, startedAt });
+    this._activity = 'agent';
+    this._touch();
+    this.counters.commands++;
+    try {
+      const run = this._run(request.command);
+      const result = await raceAbort(run, controller.signal);
+      // The control can change while a command runs (a person took over). Its page data then belongs to a
+      // period the agent no longer has; it is dropped instead of returned.
+      if (this._control.generation !== generation || this._control.private)
+        throw new PlaySpanError('stale_control', 'Control changed while the command ran; observe the page again', { sideEffect: mutating ? 'uncertain' : 'none' });
+      return redactPrivateTexts(await this._result(result.partial, startedAt, result.tabId), this._privateTexts);
+    } catch (error) {
+      this.counters.commandErrors++;
+      const protocolError = toPlaySpanError(error);
+      if (protocolError.code === 'cancelled' && mutating && !protocolError.sideEffect)
+        throw new PlaySpanError('cancelled', protocolError.message, { sideEffect: 'uncertain' });
+      throw protocolError;
+    } finally {
+      clearTimeout(deadline);
+      this._inFlight.delete(request.requestId);
+      if (!this._inFlight.size)
+        this._activity = this._control.controller === 'human' ? 'human' : 'idle';
+      this._touch();
+    }
+  }
+
+  cancel(requestId: string): boolean {
+    const inFlight = this._inFlight.get(requestId);
+    if (!inFlight)
+      return false;
+    inFlight.controller.abort(new PlaySpanError('cancelled', 'The command was cancelled', { sideEffect: inFlight.mutating ? 'uncertain' : 'none' }));
+    return true;
+  }
+
+  private async _run(command: Command): Promise<{ partial: Partial<CommandResult> & { ok: boolean }, tabId?: string }> {
+    switch (command.method) {
+      case 'list':
+        return { partial: { ok: true, tabs: await this._tabSummaries() } };
+      case 'newTab': {
+        const page = await this._context!.newPage();
+        const tab = this._registerPage(page);
+        this._activeTabId = tab.id;
+        this._updateStreamPage();
+        return { partial: { ok: true, tab: (await this._tabSummaries()).find(item => item.tabId === tab.id) }, tabId: tab.id };
+      }
+      case 'activateTab': {
+        const tab = this._tab(command.tabId);
+        this._activeTabId = tab.id;
+        await tab.page.bringToFront().catch(() => {});
+        this._updateStreamPage();
+        this._broadcastSession();
+        return { partial: { ok: true, tab: (await this._tabSummaries()).find(item => item.tabId === tab.id) }, tabId: tab.id };
+      }
+      case 'close': {
+        const tab = this._tab(command.tabId);
+        await tab.page.close({ runBeforeUnload: false });
+        return { partial: { ok: true } };
+      }
+      case 'getDialog': {
+        const tab = this._tab(command.tabId);
+        const dialog = tab.dialog;
+        return { partial: { ok: true, dialog: dialog ? { type: dialog.type() as 'alert', message: dialog.message(), ...(dialog.defaultValue() ? { defaultPrompt: dialog.defaultValue() } : {}) } : null }, tabId: tab.id };
+      }
+      case 'handleDialog': {
+        const tab = this._tab(command.tabId);
+        if (!tab.dialog)
+          throw new PlaySpanError('invalid_request', 'No dialog is open in this tab');
+        const dialog = tab.dialog;
+        tab.dialog = undefined;
+        if (command.accept)
+          await dialog.accept(command.promptText);
+        else
+          await dialog.dismiss();
+        return { partial: { ok: true }, tabId: tab.id };
+      }
+      case 'downloads':
+        return { partial: { ok: true, downloads: [...this._downloads.values()].map(({ path: _path, ...download }) => download) } };
+      case 'setInputFiles': {
+        const tab = this._tab(command.tabId);
+        const files = command.uploadIds.map(id => {
+          const upload = this._uploads.get(id);
+          if (!upload)
+            throw new PlaySpanError('not_found', `Upload "${id}" does not exist in this session`);
+          return upload.path;
+        });
+        const element = await resolveSnapshotElement(tab.page, command.ref);
+        if (!element)
+          throw new PlaySpanError('ref_not_found', `Element ref "${command.ref}" is stale or unknown. Take a fresh snapshot.`);
+        await element.setInputFiles(files);
+        return { partial: { ok: true }, tabId: tab.id };
+      }
+      default: {
+        const tab = this._tab('tabId' in command ? command.tabId : undefined);
+        const partial = await executePageCommand(tab.page, command, { engine: this.engine, isBlockedUrl: url => this._network.isBlockedUrl(url) });
+        return { partial, tabId: tab.id };
+      }
+    }
+  }
+
+  async applyControl(request: ControlRequest, callerViewerIds: Set<string>): Promise<ControlState> {
+    this._assertReady();
+    const viewerAttached = !!request.viewerId && this._viewers.has(request.viewerId) && callerViewerIds.has(request.viewerId);
+    const change = applyControlTransition(this._control, { ...request, viewerAttached, now: Date.now() });
+    if (!change.changed)
+      return { ...this._control };
+    const wasPrivate = this._control.private;
+    this._control = change.state;
+    if (change.fencesAgent) {
+      for (const inFlight of this._inFlight.values())
+        inFlight.controller.abort(new PlaySpanError('stale_control', 'A person took control while the command ran', { sideEffect: inFlight.mutating ? 'uncertain' : 'none' }));
+    }
+    if (wasPrivate !== this._control.private) {
+      this._flushPrivateTyping();
+      this.stream.forgetLatestFrame();
+      if (!this._control.private)
+        await this._markPrivateInputs();
+      for (const viewer of this._viewers.values()) {
+        if (viewer.id !== this._control.humanViewerId)
+          viewer.sendJSON({ type: 'stream-state', state: this._control.private ? 'suspended-private' : 'active' });
+      }
+    }
+    if (this._waitingTimer)
+      clearTimeout(this._waitingTimer);
+    this._waitingTimer = undefined;
+    if (this._control.waitingForHuman) {
+      this._waitingTimer = setTimeout(() => {
+        // Nobody came: the session stays paused (the agent does not get control back) and its idle timer ends it.
+        if (this._control.waitingForHuman) {
+          delete this._control.waitingForHuman;
+          this.events.push('control', { waitingForHuman: 'expired', generation: this._control.generation });
+          this._broadcastSession();
+        }
+      }, this._config.limits.waitingForHumanTimeoutMs);
+    }
+    this._activity = this._control.controller === 'human' ? 'human' : this._inFlight.size ? 'agent' : 'idle';
+    this.events.push('control', { action: request.action, controller: this._control.controller, generation: this._control.generation, private: this._control.private, paused: this._control.paused });
+    this.stream.reconcile();
+    this._broadcastSession();
+    this._touch();
+    return { ...this._control };
+  }
+
+  // Marks every field that has a value typed while the session was private, so agent results never show it.
+  private async _markPrivateInputs() {
+    for (const tab of this._tabs.values()) {
+      for (const frame of tab.page.frames()) {
+        await frame.evaluate(attribute => {
+          const active = document.activeElement;
+          if (active && active !== document.body && ('value' in active || (active as HTMLElement).isContentEditable))
+            active.setAttribute(attribute, '');
+        }, privateInputAttribute).catch(() => {});
+      }
+    }
+  }
+
+  async humanInput(viewerId: string, generation: number, input: ViewerInput) {
+    this._assertReady();
+    const refusal = humanInputRefusal(this._control, viewerId, generation);
+    if (refusal)
+      throw refusal;
+    const page = this._tab().page;
+    this.counters.humanInputs++;
+    this._touch();
+    if (this._control.private && (input.kind === 'text' || input.kind === 'key')) {
+      // Mark the field that receives the text before the text arrives: after the input the focus may already be
+      // on another field (Tab, Enter), and a later mark would miss the field that holds the value.
+      await this._markPrivateInputs();
+      this._recordPrivateTyping(input);
+    }
+    switch (input.kind) {
+      case 'mouse':
+        if (input.action === 'move')
+          await page.mouse.move(input.x, input.y);
+        else if (input.action === 'down')
+          await page.mouse.move(input.x, input.y).then(() => page.mouse.down({ button: input.button ?? 'left' }));
+        else if (input.action === 'up')
+          await page.mouse.move(input.x, input.y).then(() => page.mouse.up({ button: input.button ?? 'left' }));
+        else if (input.action === 'click')
+          await page.mouse.click(input.x, input.y, { button: input.button ?? 'left', clickCount: input.clickCount ?? 1 });
+        else
+          await page.mouse.move(input.x, input.y).then(() => page.mouse.wheel(input.deltaX ?? 0, input.deltaY ?? 0));
+        break;
+      case 'touch':
+        if (input.action === 'tap')
+          await page.mouse.click(input.x, input.y);
+        else
+          await page.mouse.click(input.x, input.y, { button: 'right' });
+        break;
+      case 'key':
+        if (input.action === 'down')
+          await page.keyboard.down(input.key);
+        else if (input.action === 'up')
+          await page.keyboard.up(input.key);
+        else
+          await page.keyboard.press(input.key);
+        break;
+      case 'text':
+        await page.keyboard.insertText(input.text);
+        break;
+    }
+  }
+
+  private _recordPrivateTyping(input: ViewerInput) {
+    if (input.kind === 'text') {
+      this._privateTyping += input.text;
+    } else if (input.kind === 'key' && input.action !== 'up') {
+      if (input.key.length === 1)
+        this._privateTyping += input.key;
+      else if (input.key === 'Backspace')
+        this._privateTyping = this._privateTyping.slice(0, -1);
+      else
+        this._flushPrivateTyping();
+    }
+    if (this._privateTyping.length >= 3)
+      this._privateTexts.add(this._privateTyping);
+  }
+
+  private _flushPrivateTyping() {
+    if (this._privateTyping.length >= 3)
+      this._privateTexts.add(this._privateTyping);
+    this._privateTyping = '';
+  }
+
+  async humanNavigate(viewerId: string, generation: number, action: 'goto' | 'back' | 'forward' | 'reload', url?: string) {
+    this._assertReady();
+    const refusal = humanInputRefusal(this._control, viewerId, generation);
+    if (refusal)
+      throw refusal;
+    const command: Command = action === 'goto' ? { method: 'navigate', url: url ?? '' } : { method: action };
+    this._touch();
+    await executePageCommand(this._tab().page, command, { engine: this.engine, isBlockedUrl: target => this._network.isBlockedUrl(target) });
+  }
+
+  async humanTab(viewerId: string, action: 'select' | 'new' | 'close', tabId?: string) {
+    this._assertReady();
+    if (this._control.controller !== 'human' || this._control.humanViewerId !== viewerId)
+      throw new PlaySpanError('forbidden', 'Take control before you change tabs');
+    if (action === 'new') {
+      const tab = this._registerPage(await this._context!.newPage());
+      this._activeTabId = tab.id;
+    } else if (action === 'select') {
+      this._activeTabId = this._tab(tabId).id;
+    } else {
+      await this._tab(tabId).page.close({ runBeforeUnload: false });
+    }
+    this._updateStreamPage();
+    this._broadcastSession();
+  }
+
+  private _mayReceiveFrames(viewerId: string): boolean {
+    return !this._control.private || this._control.humanViewerId === viewerId;
+  }
+
+  async attachViewer(viewer: SessionViewer) {
+    this._assertReady();
+    this._viewers.set(viewer.id, viewer);
+    if (this._control.controller === 'human' && this._control.humanViewerId === viewer.id)
+      this._control.controllerConnected = true;
+    this._touch();
+    const session = await this.describe();
+    viewer.sendJSON({ type: 'hello', viewerId: viewer.id, protocol: 1, session: this._mayReceiveFrames(viewer.id) ? session : { ...session, tabs: [] }, stream: { maxFps: this._config.stream.maxFps, quality: this._config.stream.quality } });
+    if (!this._mayReceiveFrames(viewer.id))
+      viewer.sendJSON({ type: 'stream-state', state: 'suspended-private' });
+    this.stream.attach(viewer);
+    this.events.push('viewer', { attached: this._viewers.size });
+    this._broadcastSession();
+  }
+
+  detachViewer(viewerId: string) {
+    if (!this._viewers.delete(viewerId))
+      return;
+    this.stream.detach(viewerId);
+    if (this._control.controller === 'human' && this._control.humanViewerId === viewerId) {
+      // The person's connection dropped: control stays with the person (paused for the agent) until they come
+      // back or explicitly return it. Nothing gives control to the agent here.
+      this._control = { ...this._control, controllerConnected: false };
+      this.events.push('control', { controllerConnected: false, generation: this._control.generation });
+    }
+    this.events.push('viewer', { attached: this._viewers.size });
+    this._broadcastSession();
+    this._touch();
+  }
+
+  viewerIds(): string[] {
+    return [...this._viewers.keys()];
+  }
+
+  async addUpload(name: string, data: Buffer): Promise<Upload> {
+    this._assertReady();
+    const id = 'up_' + crypto.randomBytes(9).toString('base64url');
+    const dir = path.join(this._init.sessionDir, 'uploads', id);
+    await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+    const fileName = safeFileName(name);
+    const file = path.join(dir, fileName);
+    await fs.promises.writeFile(file, data, { mode: 0o600, flag: 'wx' });
+    const upload = { id, name: fileName, path: file, sizeBytes: data.length };
+    this._uploads.set(id, upload);
+    this._touch();
+    return upload;
+  }
+
+  download(id: string): (Download & { path?: string }) | undefined {
+    return this._downloads.get(id);
+  }
+
+  context(): playwright.BrowserContext | undefined {
+    return this._context;
+  }
+
+  diagnostics() {
+    let framesSent = 0;
+    let framesDropped = 0;
+    for (const viewer of this._viewers.values()) {
+      framesSent += viewer.framesSent;
+      framesDropped += viewer.framesDropped;
+    }
+    return {
+      id: this.id,
+      engine: this.engine,
+      lifecycle: this._lifecycle,
+      controller: this._control.controller,
+      private: this._control.private,
+      viewers: this._viewers.size,
+      tabs: this._tabs.size,
+      browserGeneration: this._browserGeneration,
+      commands: this.counters.commands,
+      commandErrors: this.counters.commandErrors,
+      framesSent,
+      framesDropped,
+      createdAt: this.createdAt,
+    };
+  }
+
+  async terminate(reason: EndReason): Promise<void> {
+    if (this._terminating)
+      return await this._terminating;
+    this._terminating = this._terminate(reason);
+    return await this._terminating;
+  }
+
+  private async _terminate(reason: EndReason) {
+    this._endReason = reason;
+    if (this._lifecycle !== 'creating')
+      this._setLifecycle('terminating');
+    for (const timer of [this._idleTimer, this._lifetimeTimer, this._waitingTimer]) {
+      if (timer)
+        clearTimeout(timer);
+    }
+    for (const inFlight of this._inFlight.values())
+      inFlight.controller.abort(new PlaySpanError('session_terminated', 'The browser session ended while the command ran', { sideEffect: inFlight.mutating ? 'uncertain' : 'none' }));
+    await this.stream.dispose();
+    const context = this._context;
+    this._context = undefined;
+    if (context)
+      await closeWithTimeout(context);
+    for (const tab of this._tabs.values())
+      forgetPageRefs(tab.page);
+    this._tabs.clear();
+    this._uploads.clear();
+    this._downloads.clear();
+    this._privateTexts.clear();
+    this._privateTyping = '';
+    if (this._init.profile.mode === 'persistent')
+      await this._init.profile.lease.release().catch(() => {});
+    // The session folder holds the disposable profile, downloads and uploads; it goes in every case.
+    await fs.promises.rm(this._init.sessionDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    this._lifecycle = 'terminated';
+    this.events.push('lifecycle', { lifecycle: 'terminated', endReason: reason });
+    const session = await this.describe().catch(() => undefined);
+    for (const viewer of this._viewers.values()) {
+      if (session)
+        viewer.sendJSON({ type: 'session', session });
+      viewer.close(4000, 'session ended');
+    }
+    this._viewers.clear();
+    this.events.close();
+    this._onEnded(this);
+  }
+}
+
+// Replaces every private text in the strings of a result. Images are not text and are protected by the field mask.
+export function redactPrivateTexts<T>(value: T, texts: Set<string>): T {
+  if (!texts.size)
+    return value;
+  const sorted = [...texts].sort((a, b) => b.length - a.length);
+  const visit = (item: unknown, key?: string): unknown => {
+    if (typeof item === 'string') {
+      if (key === 'base64')
+        return item;
+      let result = item;
+      for (const text of sorted)
+        result = result.split(text).join('[hidden]');
+      return result;
+    }
+    if (Array.isArray(item))
+      return item.map(entry => visit(entry));
+    if (item && typeof item === 'object')
+      return Object.fromEntries(Object.entries(item).map(([name, entry]) => [name, visit(entry, name)]));
+    return item;
+  };
+  return visit(value) as T;
+}
+
+async function closeWithTimeout(context: playwright.BrowserContext) {
+  let timer: NodeJS.Timeout | undefined;
+  const closed = context.close().then(() => true, () => true);
+  const timedOut = new Promise<boolean>(resolve => {
+    timer = setTimeout(() => resolve(false), closeTimeoutMs);
+  });
+  const done = await Promise.race([closed, timedOut]);
+  if (timer)
+    clearTimeout(timer);
+  if (!done) {
+    // A page that never finishes unloading must not keep the browser alive after its session ended.
+    const browser = context.browser();
+    await browser?.close().catch(() => {});
+  }
+}
+
+async function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted)
+    throw signal.reason;
+  return await new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(value => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(value);
+    }, error => {
+      signal.removeEventListener('abort', onAbort);
+      reject(error);
+    });
+  });
+}
+
+export function safeFileName(name: string): string {
+  const base = path.basename(name || 'file').replace(/[\x00-\x1f<>:"/\\|?*]/g, '_').replace(/^\.+/, '_').slice(0, 200);
+  return base || 'file';
+}
+
+function safeOrigin(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : parsed.protocol;
+  } catch {
+    return '';
+  }
+}
