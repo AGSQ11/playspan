@@ -257,6 +257,8 @@ export const playwrightActionSchema = z.discriminatedUnion('name', [
     value: z.unknown().optional(),
     attribute: z.string().min(1).optional(),
     checked: z.boolean().optional(),
+    // fill with replace=false types after the current value instead of replacing it.
+    replace: z.boolean().optional(),
     force: z.boolean().optional(),
     button: mouseButtonSchema.optional(),
     modifiers: z.array(keyModifierSchema).optional(),

@@ -197,7 +197,10 @@ async function runLocator(page: playwright.Page, action: Extract<PlaywrightActio
       await locator.dblclick({ button: action.button, force: action.force, modifiers, timeout });
       return undefined;
     case 'fill':
-      await locator.fill(String(action.value ?? ''), { timeout });
+      if (action.replace === false)
+        await locator.pressSequentially(String(action.value ?? ''), { timeout });
+      else
+        await locator.fill(String(action.value ?? ''), { timeout });
       return undefined;
     case 'press':
       await locator.press(String(action.value ?? ''), { timeout });

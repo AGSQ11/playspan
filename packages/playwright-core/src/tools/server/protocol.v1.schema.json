@@ -1875,6 +1875,9 @@
                     "checked": {
                       "type": "boolean"
                     },
+                    "replace": {
+                      "type": "boolean"
+                    },
                     "force": {
                       "type": "boolean"
                     },
@@ -2999,6 +3002,9 @@
                           "minLength": 1
                         },
                         "checked": {
+                          "type": "boolean"
+                        },
+                        "replace": {
                           "type": "boolean"
                         },
                         "force": {
