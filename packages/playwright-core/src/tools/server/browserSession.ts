@@ -33,7 +33,7 @@ import type { ProfileLease } from './profiles';
 import type { Command, CommandRequest, CommandResult, ControlRequest, ControlState, Download, EndReason, Engine, Lifecycle, Session, SessionLabels, TabSummary, ViewerInput } from './protocol';
 import type { StreamViewer } from './streamHub';
 
-type Tab = { id: string, page: playwright.Page, dialog?: playwright.Dialog };
+type Tab = { id: string, page: playwright.Page, dialog?: playwright.Dialog, used?: boolean };
 type InFlight = { controller: AbortController, mutating: boolean, startedAt: number };
 type Upload = { id: string, name: string, path: string, sizeBytes: number };
 
@@ -203,6 +203,8 @@ export class BrowserSession {
     page.on('framenavigated', frame => {
       if (frame !== page.mainFrame())
         return;
+      if (page.url() !== 'about:blank')
+        tab.used = true;
       // While a person signs in privately the address can carry codes; only the tab changes are recorded.
       this.events.push('navigation', this._control.private ? { tabId: tab.id } : { tabId: tab.id, origin: safeOrigin(page.url()) });
       this._broadcastSession();
@@ -415,8 +417,10 @@ export class BrowserSession {
       case 'list':
         return { partial: { ok: true, tabs: await this._tabSummaries() } };
       case 'newTab': {
-        const page = await this._context!.newPage();
-        const tab = this._registerPage(page);
+        // The blank page a browser opens with is reused for the first new tab, so a session does not keep an empty
+        // tab next to the one the agent works in.
+        const blank = [...this._tabs.values()].find(candidate => !candidate.used && !candidate.page.isClosed() && candidate.page.url() === 'about:blank');
+        const tab = blank ?? this._registerPage(await this._context!.newPage());
         this._activeTabId = tab.id;
         this._updateStreamPage();
         return { partial: { ok: true, tab: (await this._tabSummaries()).find(item => item.tabId === tab.id) }, tabId: tab.id };
