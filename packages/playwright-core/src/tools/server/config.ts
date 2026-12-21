@@ -32,6 +32,9 @@ export type PlaySpanServerConfig = {
   engines: Engine[];
   defaultEngine: Engine;
   headless: boolean;
+  // `agent` brings a tab to the front when the agent activates it. `never` leaves the browser window where the
+  // person put it, so a headed browser on a desktop does not jump in front of their work.
+  focusPolicy: 'agent' | 'never';
   // The OS sandbox of Chromium stays on unless the administrator turns it off explicitly.
   chromiumSandbox: boolean;
   limits: {
@@ -109,6 +112,7 @@ export function resolveServerConfig(options: PlaySpanServerOptions = {}, env: No
     engines,
     defaultEngine: options.defaultEngine ?? (env.PLAYSPAN_SERVER_DEFAULT_ENGINE as Engine | undefined) ?? engines[0] ?? 'chromium',
     headless: options.headless ?? env.PLAYSPAN_SERVER_HEADED !== '1',
+    focusPolicy: options.focusPolicy ?? (env.PLAYSPAN_SERVER_FOCUS_POLICY as PlaySpanServerConfig['focusPolicy'] | undefined) ?? 'agent',
     chromiumSandbox: options.chromiumSandbox ?? env.PLAYSPAN_SERVER_CHROMIUM_SANDBOX !== '0',
     limits: {
       maxSessions: options.limits?.maxSessions ?? intFromEnv(env, 'PLAYSPAN_SERVER_MAX_SESSIONS') ?? 4,
@@ -146,6 +150,8 @@ function validateConfig(config: PlaySpanServerConfig) {
     if (!['chromium', 'firefox', 'webkit'].includes(engine))
       throw new Error(`Unknown engine "${engine}" (use chromium, firefox or webkit)`);
   }
+  if (config.focusPolicy !== 'agent' && config.focusPolicy !== 'never')
+    throw new Error(`Unknown focus policy "${config.focusPolicy}" (use agent or never)`);
   if (!config.engines.includes(config.defaultEngine))
     throw new Error(`The default engine "${config.defaultEngine}" is not in the engine list`);
   if (!isLoopbackHost(config.host) && !config.tls && !config.allowInsecureRemote)

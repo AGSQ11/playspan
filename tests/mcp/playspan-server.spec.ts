@@ -177,6 +177,7 @@ test('refuses an engine that the worker does not offer', async ({ playspan, mcpB
 
 test('starts a crashed browser again with a new generation and keeps the person in control', async ({ playspan, server }) => {
   test.skip(process.platform !== 'linux', 'finds the browser process through its command line');
+  test.skip(process.env.PLAYSPAN_TEST_HEADED === '1', 'a headed session ends when its browser stops (playspan-server-headed.spec.ts)');
   const session = await playspan.createSession();
   await playspan.command(session, { method: 'navigate', url: server.EMPTY_PAGE });
   const viewer = await playspan.viewer(session.id);

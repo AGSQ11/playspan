@@ -19,7 +19,7 @@ import fs from 'fs';
 import * as z from 'zod';
 
 import { ownerKey } from './auth';
-import { engineDetection, engineLaunchFailure } from './browserLauncher';
+import { displayUnavailableReason, engineDetection, engineLaunchFailure } from './browserLauncher';
 import { PlaySpanError, toPlaySpanError } from './errors';
 import {
   clearProfileRequestSchema,
@@ -96,20 +96,21 @@ async function readJson<T>(request: http.IncomingMessage, schema: z.ZodType<T>):
 
 export function serverInfo(context: ApiContext): ServerInfo {
   const engines = context.config.engines.map(engine => {
-    const detected = engineDetection(engine);
+    const detected = engineDetection(engine, context.config.headless);
     const failure = detected.installed ? engineLaunchFailure(engine) : undefined;
     return failure ? { ...detected, reason: `Installed, but ${failure}` } : detected;
   });
   const issues = [
     ...engines.filter(engine => !engine.installed).map(engine => ({ code: 'browser_missing', message: engine.reason ?? `${engine.name} is not installed` })),
     ...engines.filter(engine => engine.installed && engine.reason).map(engine => ({ code: 'launch_failed', message: `${engine.name}: ${engine.reason}` })),
+    ...[displayUnavailableReason(context.config)].filter((reason): reason is string => !!reason).map(message => ({ code: 'display_unavailable', message })),
   ];
   const active = context.sessions.activeCount();
   return {
     protocol: { name: protocolName, current: protocolVersion, supported: supportedProtocolVersions },
     server: { id: context.serverId, name: context.config.serverName, version: context.version, ...(context.config.location ? { location: context.config.location } : {}), startedAt: context.startedAt },
     engines,
-    features: ['sessions', 'commands', 'control', 'private-mode', 'viewer', 'events', 'profiles', 'profile-site-clear', 'uploads', 'downloads', 'diagnostics', 'network-policy'],
+    features: ['sessions', 'commands', 'control', 'private-mode', 'viewer', 'events', 'profiles', 'profile-site-clear', 'uploads', 'downloads', 'diagnostics', 'network-policy', ...(context.config.headless ? [] : ['window'])],
     limits: {
       maxSessions: context.config.limits.maxSessions,
       maxSessionsPerSubject: context.config.limits.maxSessionsPerSubject,
@@ -121,7 +122,7 @@ export function serverInfo(context: ApiContext): ServerInfo {
       stream: { ...context.config.stream },
     },
     capacity: { activeSessions: active, available: Math.max(0, context.config.limits.maxSessions - active) },
-    health: { status: engines.some(engine => engine.installed) ? (issues.length ? 'degraded' : 'ok') : 'unavailable', issues },
+    health: { status: engines.some(engine => engine.installed) && !displayUnavailableReason(context.config) ? (issues.length ? 'degraded' : 'ok') : 'unavailable', issues },
   };
 }
 
@@ -172,6 +173,11 @@ route('POST', /^\/v1\/sessions\/([\w-]+)\/control$/, async (context, caller, req
   const body = await readJson(request, controlRequestSchema);
   // Every viewer of a session belongs to the session's owner (only the owner can attach one).
   return await session.applyControl(body, new Set(session.viewerIds()));
+});
+
+route('POST', /^\/v1\/sessions\/([\w-]+)\/window\/show$/, async (context, caller, _request, [id]) => {
+  await context.sessions.get(caller, id).showWindow();
+  return { shown: true };
 });
 
 route('GET', /^\/v1\/sessions\/([\w-]+)\/events$/, async (context, caller, _request, [id], url) => {

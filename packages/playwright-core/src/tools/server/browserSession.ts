@@ -21,10 +21,11 @@ import path from 'path';
 import { PlaySpanError, toPlaySpanError } from './errors';
 import { executePageCommand, isReadOnlyCommand } from './pageCommands';
 import { forgetPageRefs, privateInputAttribute, resolveSnapshotElement } from './pageSnapshot';
-import { agentCommandRefusal, applyControlTransition, humanInputRefusal, initialControlState } from './sessionControl';
+import { agentCommandRefusal, applyControlTransition, humanInputRefusal, initialControlState, windowTakeover } from './sessionControl';
 import { SessionEventLog } from './sessionEvents';
 import { StreamHub } from './streamHub';
 import { launchSessionContext } from './browserLauncher';
+import { DispatchFence, installWindowInput } from './windowInput';
 
 import type * as playwright from '../../..';
 import type { PlaySpanServerConfig } from './config';
@@ -32,6 +33,8 @@ import type { NetworkPolicy } from './networkPolicy';
 import type { ProfileLease } from './profiles';
 import type { Command, CommandRequest, CommandResult, ControlRequest, ControlState, Download, EndReason, Engine, Lifecycle, Session, SessionLabels, TabSummary, ViewerInput } from './protocol';
 import type { StreamViewer } from './streamHub';
+import type { ControlChange } from './sessionControl';
+import type { WindowInput } from './windowInput';
 
 type Tab = { id: string, page: playwright.Page, dialog?: playwright.Dialog, fileChooser?: playwright.FileChooser, used?: boolean };
 type InFlight = { controller: AbortController, mutating: boolean, startedAt: number };
@@ -93,6 +96,8 @@ export class BrowserSession {
   // value into a new element, the address bar or the title.
   private _privateTexts = new Set<string>();
   private _privateTyping = '';
+  // Open while the server itself dispatches input into the page, for the agent or for a viewer.
+  private _dispatchFence = new DispatchFence();
   readonly stream: StreamHub;
   readonly counters = { commands: 0, commandErrors: 0, humanInputs: 0 };
 
@@ -141,6 +146,8 @@ export class BrowserSession {
       viewport: this._init.viewport,
     });
     await this._network.install(context);
+    if (!this._config.headless)
+      await installWindowInput(context, input => void this._onWindowInput(context, input));
     this._browserGeneration += 1;
     this._context = context;
     this._tabs.clear();
@@ -157,6 +164,14 @@ export class BrowserSession {
   private _onContextClosed(context: playwright.BrowserContext) {
     if (this._context !== context || this._terminating)
       return;
+    // A headed browser also stops when the person closes its last window, which looks the same as a crash from
+    // here. Starting it again would open a window the person just closed, so a headed session ends instead.
+    if (!this._config.headless) {
+      this._context = undefined;
+      this.events.push('browser', { state: 'closed', browserGeneration: this._browserGeneration });
+      void this.terminate('browser_closed');
+      return;
+    }
     this._context = undefined;
     for (const tab of this._tabs.values())
       forgetPageRefs(tab.page);
@@ -391,8 +406,12 @@ export class BrowserSession {
     this._activity = 'agent';
     this._touch();
     this.counters.commands++;
+    const releaseFence = mutating ? this._dispatchFence.begin() : undefined;
     try {
       const run = this._run(request.command);
+      // The fence stays open until the page work itself settles, also when the command was aborted earlier.
+      if (releaseFence)
+        run.then(releaseFence, releaseFence);
       const result = await raceAbort(run, controller.signal);
       // The control can change while a command runs (a person took over). Its page data then belongs to a
       // period the agent no longer has; it is dropped instead of returned.
@@ -438,7 +457,8 @@ export class BrowserSession {
       case 'activateTab': {
         const tab = this._tab(command.tabId);
         this._activeTabId = tab.id;
-        await tab.page.bringToFront().catch(() => {});
+        if (this._config.focusPolicy === 'agent')
+          await tab.page.bringToFront().catch(() => {});
         this._updateStreamPage();
         this._broadcastSession();
         return { partial: { ok: true, tab: (await this._tabSummaries()).find(item => item.tabId === tab.id) }, tabId: tab.id };
@@ -493,8 +513,13 @@ export class BrowserSession {
     this._assertReady();
     const viewerAttached = !!request.viewerId && this._viewers.has(request.viewerId) && callerViewerIds.has(request.viewerId);
     const change = applyControlTransition(this._control, { ...request, viewerAttached, now: Date.now() });
+    await this._commitControl(change, request.action);
+    return { ...this._control };
+  }
+
+  private async _commitControl(change: ControlChange, action: string) {
     if (!change.changed)
-      return { ...this._control };
+      return;
     const wasPrivate = this._control.private;
     this._control = change.state;
     if (change.fencesAgent) {
@@ -525,11 +550,34 @@ export class BrowserSession {
       }, this._config.limits.waitingForHumanTimeoutMs);
     }
     this._activity = this._control.controller === 'human' ? 'human' : this._inFlight.size ? 'agent' : 'idle';
-    this.events.push('control', { action: request.action, controller: this._control.controller, generation: this._control.generation, private: this._control.private, paused: this._control.paused });
+    this.events.push('control', { action, controller: this._control.controller, generation: this._control.generation, private: this._control.private, paused: this._control.paused });
     this.stream.reconcile();
     this._broadcastSession();
     this._touch();
-    return { ...this._control };
+  }
+
+  // Input from the person at the browser window. The server's own dispatches echo as trusted events too and
+  // are ignored while the fence is open.
+  private async _onWindowInput(context: playwright.BrowserContext, input: WindowInput) {
+    if (this._context !== context || this._lifecycle !== 'ready' || this._dispatchFence.isDispatching())
+      return;
+    this.counters.humanInputs++;
+    if (this._control.private && input.kind === 'key' && input.key) {
+      await this._markPrivateInputs();
+      this._recordPrivateTyping({ kind: 'key', action: 'press', key: input.key });
+    }
+    const change = windowTakeover(this._control);
+    if (!change.changed) {
+      this._touch();
+      return;
+    }
+    // The viewers follow the tab the person works in.
+    const tab = [...this._tabs.values()].find(candidate => candidate.page === input.page);
+    if (tab && tab.id !== this._activeTabId) {
+      this._activeTabId = tab.id;
+      this._updateStreamPage();
+    }
+    await this._commitControl(change, 'window-input');
   }
 
   // Marks every field that has a value typed while the session was private, so agent results never show it.
@@ -553,6 +601,15 @@ export class BrowserSession {
     const page = this._tab().page;
     this.counters.humanInputs++;
     this._touch();
+    const releaseFence = this._dispatchFence.begin();
+    try {
+      await this._dispatchViewerInput(page, input);
+    } finally {
+      releaseFence();
+    }
+  }
+
+  private async _dispatchViewerInput(page: playwright.Page, input: ViewerInput) {
     if (this._control.private && (input.kind === 'text' || input.kind === 'key')) {
       // Mark the field that receives the text before the text arrives: after the input the focus may already be
       // on another field (Tab, Enter), and a later mark would miss the field that holds the value.
@@ -633,6 +690,14 @@ export class BrowserSession {
     await chooser.setFiles(files);
   }
 
+  // Brings the window of a headed browser, with the active tab, to the front of the person's screen.
+  async showWindow() {
+    this._assertReady();
+    if (this._config.headless)
+      throw new PlaySpanError('capability_unsupported', 'This worker runs headless browsers; there is no window to show');
+    await this._tab().page.bringToFront();
+  }
+
   listDownloads(): Download[] {
     return [...this._downloads.values()].map(({ path: _path, ...download }) => download);
   }
@@ -644,7 +709,12 @@ export class BrowserSession {
       throw refusal;
     const command: Command = action === 'goto' ? { method: 'navigate', url: url ?? '' } : { method: action };
     this._touch();
-    await executePageCommand(this._tab().page, command, { engine: this.engine, isBlockedUrl: target => this._network.isBlockedUrl(target) });
+    const releaseFence = this._dispatchFence.begin();
+    try {
+      await executePageCommand(this._tab().page, command, { engine: this.engine, isBlockedUrl: target => this._network.isBlockedUrl(target) });
+    } finally {
+      releaseFence();
+    }
   }
 
   async humanTab(viewerId: string, action: 'select' | 'new' | 'close', tabId?: string) {

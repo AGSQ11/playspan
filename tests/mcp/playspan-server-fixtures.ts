@@ -85,6 +85,8 @@ export const test = baseTest.extend<Fixtures>({
         engines: [engine],
         defaultEngine: engine,
         network: { allowPrivateNetworks: true },
+        // PLAYSPAN_TEST_HEADED=1 runs the whole suite with browser windows (under xvfb-run on a machine without a screen).
+        ...(process.env.PLAYSPAN_TEST_HEADED === '1' ? { headless: false } : {}),
         ...playspanOptions,
         ...options,
       }, {});

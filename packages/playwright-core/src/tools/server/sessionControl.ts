@@ -24,6 +24,7 @@ import type { ControlAction, ControlState } from './protocol';
 //   controller: agent ──take──► human ──return──► agent
 //   controller: agent ──pause──► none(paused) ──resume──► agent
 //   controller: agent ──request-human──► none(paused, waitingForHuman) ──take──► human
+//   controller: agent | none ──input at the browser window──► human (humanSource=window, no viewer)
 //   private: only while controller is human; set and cleared by the controlling viewer; cleared by return.
 //   A controller disconnect sets controllerConnected=false and changes nothing else: control never moves to
 //   the agent without an explicit return.
@@ -74,6 +75,7 @@ export function applyControlTransition(current: ControlState, transition: Contro
       const fencesAgent = current.controller === 'agent';
       state.controller = 'human';
       state.humanViewerId = transition.viewerId;
+      state.humanSource = 'viewer';
       state.controllerConnected = true;
       state.paused = false;
       // A new controller starts outside private mode; private mode belonged to the previous viewer.
@@ -91,6 +93,7 @@ export function applyControlTransition(current: ControlState, transition: Contro
       state.paused = false;
       state.controllerConnected = true;
       delete state.humanViewerId;
+      delete state.humanSource;
       delete state.waitingForHuman;
       bump();
       return { state, fencesAgent: false, changed: true };
@@ -142,6 +145,24 @@ export function applyControlTransition(current: ControlState, transition: Contro
       return { state, fencesAgent: false, changed: true };
     }
   }
+}
+
+// A person used the browser window itself. Input at the window cannot be refused, so it takes control the way a
+// viewer's take does: the agent is fenced and has to wait for an explicit return. A viewer that wants to drive
+// takes control from the window with a normal take.
+export function windowTakeover(current: ControlState): ControlChange {
+  if (current.controller === 'human')
+    return { state: current, fencesAgent: false, changed: false };
+  const state: ControlState = { ...current };
+  state.controller = 'human';
+  state.humanSource = 'window';
+  delete state.humanViewerId;
+  delete state.waitingForHuman;
+  state.controllerConnected = true;
+  state.paused = false;
+  state.private = false;
+  state.generation += 1;
+  return { state, fencesAgent: current.controller === 'agent', changed: true };
 }
 
 // Why an agent command cannot run now, or undefined when it can.
