@@ -20,7 +20,7 @@ import path from 'path';
 
 import { actionCursorMoveRatio } from '@isomorphic/actionCursor';
 import { PlaySpanError, toPlaySpanError } from './errors';
-import { executePageCommand, isReadOnlyCommand } from './pageCommands';
+import { executePageCommand, isReadOnlyCommand, readPageState } from './pageCommands';
 import { forgetPageRefs, privateInputAttribute, resolveSnapshotElement } from './pageSnapshot';
 import { agentCommandRefusal, applyControlTransition, humanInputRefusal, initialControlState, windowTakeover } from './sessionControl';
 import { SessionEventLog } from './sessionEvents';
@@ -29,6 +29,7 @@ import { launchSessionContext } from './browserLauncher';
 import { DispatchFence, installWindowInput } from './windowInput';
 import { Recordings } from './recording';
 import { rememberPointer, runInputList, validateInputList } from './inputSequence';
+import { allowCertificate, printPdf, SessionCredentials, watchChallenges } from './browserSurfaces';
 import { maxInputDurationMs } from './protocol';
 
 import type * as playwright from '../../..';
@@ -39,9 +40,10 @@ import type { Command, CommandRequest, CommandResult, ControlRequest, ControlSta
 import type { StreamViewer } from './streamHub';
 import type { ControlChange } from './sessionControl';
 import type { WindowInput } from './windowInput';
+import type { CertificateException, SiteChallenge } from './browserSurfaces';
 
-type Tab = { id: string, page: playwright.Page, dialog?: playwright.Dialog, fileChooser?: playwright.FileChooser, fileChooserId?: string, used?: boolean, openedBy: 'agent' | 'person' | 'page' };
-type EventWaiter = { event: 'download' | 'filechooser', resolve: (value: { id: string, isMultiple?: boolean }) => void };
+type Tab = { id: string, page: playwright.Page, dialog?: playwright.Dialog, challenge?: SiteChallenge, certificateException?: CertificateException, fileChooser?: playwright.FileChooser, fileChooserId?: string, used?: boolean, openedBy: 'agent' | 'person' | 'page' };
+type EventWaiter = { event: 'download' | 'filechooser' | 'popup', resolve: (value: { id: string, isMultiple?: boolean }) => void };
 type InFlight = { controller: AbortController, mutating: boolean, startedAt: number };
 type Upload = { id: string, name: string, path: string, sizeBytes: number };
 
@@ -111,6 +113,8 @@ export class BrowserSession {
   private _aiCursor: boolean;
   // The agent's own clipboard (copy, cut and paste in input lists, clipboardRead and clipboardWrite).
   private _clipboard = '';
+  // HTTP credentials the agent gave for sites of this session (answers to `auth` dialogs).
+  private _credentials = new SessionCredentials();
   readonly recordings: Recordings;
   readonly stream: StreamHub;
   readonly counters = { commands: 0, commandErrors: 0, humanInputs: 0 };
@@ -285,6 +289,12 @@ export class BrowserSession {
         opened.openedBy = 'page';
         this._broadcastSession();
       }
+      this._resolveWaiters(tab.id, 'popup', { id: opened.id });
+    });
+    watchChallenges(page, challenge => {
+      tab.challenge = challenge;
+      if (challenge)
+        this.events.push('dialog', { tabId: tab.id, type: challenge.type });
     });
     void this._applyAiCursor(page);
     this._activeTabId ??= tab.id;
@@ -369,7 +379,7 @@ export class BrowserSession {
       } };
       const timer = setTimeout(() => {
         this._eventWaiters.set(tab.id, (this._eventWaiters.get(tab.id) ?? []).filter(candidate => candidate !== waiter));
-        reject(new PlaySpanError('timeout', `No ${event === 'download' ? 'download' : 'file chooser'} started within ${timeoutMs} ms`));
+        reject(new PlaySpanError('timeout', `No ${event === 'download' ? 'download' : event === 'popup' ? 'popup' : 'file chooser'} started within ${timeoutMs} ms`));
       }, timeoutMs);
       this._eventWaiters.set(tab.id, [...(this._eventWaiters.get(tab.id) ?? []), waiter]);
     });
@@ -605,6 +615,16 @@ export class BrowserSession {
         }
         return { partial: { ok: true }, tabId: tab.id };
       }
+      case 'pdf': {
+        const tab = this._tab(command.tabId);
+        return { partial: { ok: true, pdf: await printPdf(tab.page, this.engine, command) }, tabId: tab.id };
+      }
+      case 'grantPermissions':
+        await this._context!.grantPermissions(command.permissions, command.origin ? { origin: command.origin } : undefined);
+        return { partial: { ok: true } };
+      case 'clearPermissions':
+        await this._context!.clearPermissions();
+        return { partial: { ok: true } };
       case 'clipboardRead':
         return { partial: { ok: true, value: this._clipboard } };
       case 'clipboardWrite':
@@ -638,10 +658,13 @@ export class BrowserSession {
       case 'getDialog': {
         const tab = this._tab(command.tabId);
         const dialog = tab.dialog;
-        return { partial: { ok: true, dialog: dialog ? { type: dialog.type() as 'alert', message: dialog.message(), ...(dialog.defaultValue() ? { defaultPrompt: dialog.defaultValue() } : {}) } : null }, tabId: tab.id };
+        const challenge = tab.challenge;
+        return { partial: { ok: true, dialog: dialog ? { type: dialog.type() as 'alert', message: dialog.message(), ...(dialog.defaultValue() ? { defaultPrompt: dialog.defaultValue() } : {}) } : challenge ? { type: challenge.type, message: challenge.message, url: challenge.url } : null }, tabId: tab.id };
       }
       case 'handleDialog': {
         const tab = this._tab(command.tabId);
+        if (!tab.dialog && tab.challenge)
+          return { partial: { ok: true, state: await this._answerChallenge(tab, tab.challenge, command) }, tabId: tab.id };
         if (!tab.dialog)
           throw new PlaySpanError('invalid_request', 'No dialog is open in this tab');
         const dialog = tab.dialog;
@@ -679,8 +702,10 @@ export class BrowserSession {
       case 'playwright': {
         const tab = this._tab(command.tabId);
         const action = command.action;
-        if (action.name === 'waitForEvent')
-          return { partial: { ok: true, value: await this._waitForEvent(tab, action.event, Math.min(action.timeoutMs ?? 30_000, 120_000)) }, tabId: tab.id };
+        if (action.name === 'waitForEvent') {
+          const value = await this._waitForEvent(tab, action.event, Math.min(action.timeoutMs ?? 30_000, 120_000));
+          return { partial: { ok: true, value: action.event === 'popup' ? { tabId: value.id } : value }, tabId: tab.id };
+        }
         if (action.name === 'fileChooserSetFiles') {
           if (!tab.fileChooser || tab.fileChooserId !== action.fileChooserId)
             throw new PlaySpanError('invalid_request', 'That file chooser is no longer open');
@@ -710,10 +735,47 @@ export class BrowserSession {
       }
       default: {
         const tab = this._tab('tabId' in command ? command.tabId : undefined);
-        const partial = await executePageCommand(tab.page, command, { engine: this.engine, isBlockedUrl: url => this._network.isBlockedUrl(url) });
+        if (command.method === 'navigate') {
+          tab.challenge = undefined;
+          // A certificate exception never carries over to another host the agent opens.
+          if (tab.certificateException && new URL(command.url, 'about:blank').host !== tab.certificateException.host)
+            await tab.certificateException.reset();
+        }
+        // The browser refused the page for a sign-in or a certificate: say so, the answer is a dialog of the tab.
+        const refused = (cause?: unknown) => new PlaySpanError('execution_error', `${tab.challenge!.message}. Answer it with getDialog and handleDialog (an "${tab.challenge!.type}" dialog).`, { sideEffect: 'none', cause });
+        let partial;
+        try {
+          partial = await executePageCommand(tab.page, command, { engine: this.engine, isBlockedUrl: url => this._network.isBlockedUrl(url) });
+        } catch (error) {
+          if (command.method === 'navigate' && tab.challenge)
+            throw refused(error);
+          throw error;
+        }
+        if (command.method === 'navigate' && tab.challenge)
+          throw refused();
         return { partial, tabId: tab.id };
       }
     }
+  }
+
+  // Answers a sign-in or certificate dialog: accepted, the session gets the credentials or the certificate exception
+  // and the tab opens the page again; dismissed, the dialog is gone and the page stays refused.
+  private async _answerChallenge(tab: Tab, challenge: SiteChallenge, answer: { accept: boolean, username?: string, password?: string }) {
+    if (!answer.accept) {
+      tab.challenge = undefined;
+      return await readPageState(tab.page, this.engine);
+    }
+    if (challenge.type === 'auth') {
+      if (answer.username === undefined || answer.password === undefined)
+        throw new PlaySpanError('invalid_request', 'An "auth" dialog is accepted with a username and a password');
+      await this._credentials.set(this._context!, challenge.url, answer.username, answer.password);
+    } else {
+      await tab.certificateException?.reset();
+      tab.certificateException = await allowCertificate(tab.page, this.engine, challenge.url);
+    }
+    tab.challenge = undefined;
+    await tab.page.goto(challenge.url, { timeout: 30_000, waitUntil: 'load' });
+    return await readPageState(tab.page, this.engine);
   }
 
   private _uploadPath(id: string): string {
