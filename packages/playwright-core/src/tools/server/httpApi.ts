@@ -110,7 +110,7 @@ export function serverInfo(context: ApiContext): ServerInfo {
     protocol: { name: protocolName, current: protocolVersion, supported: supportedProtocolVersions },
     server: { id: context.serverId, name: context.config.serverName, version: context.version, ...(context.config.location ? { location: context.config.location } : {}), startedAt: context.startedAt },
     engines,
-    features: ['sessions', 'commands', 'control', 'private-mode', 'viewer', 'events', 'profiles', 'profile-site-clear', 'uploads', 'downloads', 'diagnostics', 'network-policy', ...(context.config.headless ? [] : ['window'])],
+    features: ['sessions', 'commands', 'control', 'private-mode', 'viewer', 'events', 'profiles', 'profile-site-clear', 'uploads', 'downloads', 'diagnostics', 'network-policy', 'evaluate', 'agent-files', 'recording', 'ai-cursor', 'tab-origin', ...(context.config.headless ? [] : ['window'])],
     limits: {
       maxSessions: context.config.limits.maxSessions,
       maxSessionsPerSubject: context.config.limits.maxSessionsPerSubject,
@@ -204,6 +204,14 @@ route('GET', /^\/v1\/sessions\/([\w-]+)\/downloads\/([\w-]+)$/, async (context, 
   if (!download || download.state !== 'completed' || !download.path)
     throw new PlaySpanError('not_found', 'The download is not available');
   return { status: 200, stream: { file: download.path, name: download.suggestedFilename, size: download.sizeBytes ?? 0 } } satisfies Response;
+});
+
+route('GET', /^\/v1\/sessions\/([\w-]+)\/recordings\/([\w-]+)$/, async (context, caller, _request, [id, recordingId]) => {
+  const session = context.sessions.get(caller, id);
+  const file = session.recordings.file(recordingId);
+  if (!file)
+    throw new PlaySpanError('not_found', 'The recording is not available');
+  return { status: 200, stream: { file: file.path, name: `${recordingId}.webm`, size: file.sizeBytes } } satisfies Response;
 });
 
 route('GET', /^\/v1\/profiles$/, async (context, caller) => ({ profiles: await context.profiles.list(caller.ownerKey) }));

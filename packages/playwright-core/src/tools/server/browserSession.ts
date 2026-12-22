@@ -18,6 +18,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
+import { actionCursorMoveRatio } from '@isomorphic/actionCursor';
 import { PlaySpanError, toPlaySpanError } from './errors';
 import { executePageCommand, isReadOnlyCommand } from './pageCommands';
 import { forgetPageRefs, privateInputAttribute, resolveSnapshotElement } from './pageSnapshot';
@@ -26,6 +27,7 @@ import { SessionEventLog } from './sessionEvents';
 import { StreamHub } from './streamHub';
 import { launchSessionContext } from './browserLauncher';
 import { DispatchFence, installWindowInput } from './windowInput';
+import { Recordings } from './recording';
 
 import type * as playwright from '../../..';
 import type { PlaySpanServerConfig } from './config';
@@ -36,7 +38,8 @@ import type { StreamViewer } from './streamHub';
 import type { ControlChange } from './sessionControl';
 import type { WindowInput } from './windowInput';
 
-type Tab = { id: string, page: playwright.Page, dialog?: playwright.Dialog, fileChooser?: playwright.FileChooser, used?: boolean };
+type Tab = { id: string, page: playwright.Page, dialog?: playwright.Dialog, fileChooser?: playwright.FileChooser, fileChooserId?: string, used?: boolean, openedBy: 'agent' | 'person' | 'page' };
+type EventWaiter = { event: 'download' | 'filechooser', resolve: (value: { id: string, isMultiple?: boolean }) => void };
 type InFlight = { controller: AbortController, mutating: boolean, startedAt: number };
 type Upload = { id: string, name: string, path: string, sizeBytes: number };
 
@@ -52,6 +55,7 @@ export type SessionInit = {
   name?: string;
   labels: SessionLabels;
   interaction: 'observe' | 'interactive';
+  aiCursor: boolean;
   viewport: { width: number, height: number };
   idleTimeoutMs: number;
   maxLifetimeMs: number;
@@ -98,6 +102,12 @@ export class BrowserSession {
   private _privateTyping = '';
   // Open while the server itself dispatches input into the page, for the agent or for a viewer.
   private _dispatchFence = new DispatchFence();
+  // Who opens the next page: set around the server's own newPage calls; any other new page without an opener is the
+  // person's (a new tab in the window), and a page with an opener is the page's own popup.
+  private _pendingOpener: 'agent' | 'person' | undefined;
+  private _eventWaiters = new Map<string, EventWaiter[]>();
+  private _aiCursor: boolean;
+  readonly recordings: Recordings;
   readonly stream: StreamHub;
   readonly counters = { commands: 0, commandErrors: 0, humanInputs: 0 };
 
@@ -111,6 +121,44 @@ export class BrowserSession {
     this._onEnded = onEnded;
     this.events = new SessionEventLog(init.id);
     this.stream = new StreamHub(config.stream, viewer => this._mayReceiveFrames(viewer.id));
+    this._aiCursor = init.aiCursor;
+    this.recordings = new Recordings({
+      stream: this.stream,
+      sessionDir: init.sessionDir,
+      assertAgentControl: generation => {
+        if (this._lifecycle !== 'ready')
+          throw new PlaySpanError('session_terminated', 'The browser session ended');
+        const refusal = agentCommandRefusal(this._control, generation);
+        if (refusal)
+          throw refusal;
+      },
+      fence: async action => {
+        const release = this._dispatchFence.begin();
+        try {
+          return await action();
+        } finally {
+          release();
+        }
+      },
+      setAiCursor: async (page, visible) => await this._applyAiCursor(page, visible),
+    });
+  }
+
+  // The agent's pointer is shown as an AI cursor in the page (and so in the window, the viewers and recordings) only
+  // while the agent has control; a person's input is never drawn with it.
+  private async _applyAiCursor(page: playwright.Page, visible = true) {
+    if (page.isClosed())
+      return;
+    const show = visible && this._aiCursor && this._control.controller === 'agent' && !this._control.private;
+    if (show)
+      await page.screencast.showActions({ cursor: 'ai', duration: Math.round(150 / actionCursorMoveRatio), style: { title: 'display: none' } }).catch(() => {});
+    else
+      await page.screencast.hideActions().catch(() => {});
+  }
+
+  private _applyAiCursorAll() {
+    for (const tab of this._tabs.values())
+      void this._applyAiCursor(tab.page);
   }
 
   get lifecycle(): Lifecycle {
@@ -152,12 +200,18 @@ export class BrowserSession {
     this._context = context;
     this._tabs.clear();
     this._activeTabId = undefined;
-    for (const page of context.pages())
-      this._registerPage(page);
+    // The page a browser opens with belongs to the agent, as if it had opened it.
+    this._pendingOpener = 'agent';
+    try {
+      for (const page of context.pages())
+        this._registerPage(page);
+    } finally {
+      this._pendingOpener = undefined;
+    }
     context.on('page', page => this._registerPage(page));
     context.on('close', () => this._onContextClosed(context));
     if (!this._tabs.size)
-      this._registerPage(await context.newPage());
+      await this._newPage('agent');
     this._updateStreamPage();
   }
 
@@ -208,8 +262,17 @@ export class BrowserSession {
     const existing = [...this._tabs.values()].find(tab => tab.page === page);
     if (existing)
       return existing;
-    const tab: Tab = { id: 'tab_' + crypto.randomBytes(9).toString('base64url'), page };
+    const tab: Tab = { id: 'tab_' + crypto.randomBytes(9).toString('base64url'), page, openedBy: this._pendingOpener ?? 'person' };
     this._tabs.set(tab.id, tab);
+    // A tab a page opens (a link with target=_blank, window.open) is the page's popup, also without an opener.
+    page.on('popup', popup => {
+      const opened = this._registerPage(popup);
+      if (opened.openedBy === 'person') {
+        opened.openedBy = 'page';
+        this._broadcastSession();
+      }
+    });
+    void this._applyAiCursor(page);
     this._activeTabId ??= tab.id;
     page.on('dialog', dialog => {
       tab.dialog = dialog;
@@ -229,6 +292,8 @@ export class BrowserSession {
       // The remote browser's own file picker is never visible to the person; the viewer asks for a file instead.
       // Nothing is chosen until the person picks a file on their device (no automatic upload).
       tab.fileChooser = chooser;
+      tab.fileChooserId = 'fc_' + crypto.randomBytes(9).toString('base64url');
+      this._resolveWaiters(tab.id, 'filechooser', { id: tab.fileChooserId, isMultiple: chooser.isMultiple() });
       this.events.push('dialog', { tabId: tab.id, type: 'filechooser' });
       for (const viewer of this._viewers.values()) {
         if (this._mayReceiveFrames(viewer.id))
@@ -237,6 +302,7 @@ export class BrowserSession {
     });
     page.on('close', () => {
       this._tabs.delete(tab.id);
+      this._eventWaiters.delete(tab.id);
       forgetPageRefs(page);
       if (this._activeTabId === tab.id) {
         this._activeTabId = [...this._tabs.keys()].at(-1);
@@ -254,6 +320,7 @@ export class BrowserSession {
     const id = 'dl_' + crypto.randomBytes(9).toString('base64url');
     const entry: Download & { path?: string } = { id, tabId, suggestedFilename: safeFileName(download.suggestedFilename()), url: this._control.private ? '' : download.url(), state: 'in_progress' };
     this._downloads.set(id, entry);
+    this._resolveWaiters(tabId, 'download', { id });
     this.events.push('download', { id, state: 'in_progress' });
     try {
       const target = path.join(this._init.sessionDir, 'downloads', id);
@@ -267,6 +334,69 @@ export class BrowserSession {
       entry.error = toPlaySpanError(error).message;
     }
     this.events.push('download', { id, state: entry.state });
+  }
+
+  private _resolveWaiters(tabId: string, event: EventWaiter['event'], value: { id: string, isMultiple?: boolean }) {
+    const waiters = this._eventWaiters.get(tabId) ?? [];
+    const matching = waiters.filter(waiter => waiter.event === event);
+    this._eventWaiters.set(tabId, waiters.filter(waiter => waiter.event !== event));
+    for (const waiter of matching)
+      waiter.resolve(value);
+  }
+
+  // The next download or file chooser of the tab. A file chooser nobody answered yet is returned at once.
+  private async _waitForEvent(tab: Tab, event: EventWaiter['event'], timeoutMs: number): Promise<{ id: string, isMultiple?: boolean }> {
+    if (event === 'filechooser' && tab.fileChooser && tab.fileChooserId)
+      return { id: tab.fileChooserId, isMultiple: tab.fileChooser.isMultiple() };
+    return await new Promise((resolve, reject) => {
+      const waiter: EventWaiter = { event, resolve: value => {
+        clearTimeout(timer);
+        resolve(value);
+      } };
+      const timer = setTimeout(() => {
+        this._eventWaiters.set(tab.id, (this._eventWaiters.get(tab.id) ?? []).filter(candidate => candidate !== waiter));
+        reject(new PlaySpanError('timeout', `No ${event === 'download' ? 'download' : 'file chooser'} started within ${timeoutMs} ms`));
+      }, timeoutMs);
+      this._eventWaiters.set(tab.id, [...(this._eventWaiters.get(tab.id) ?? []), waiter]);
+    });
+  }
+
+  // Saves the media or link target of an element as a download of the session: fetched with the browser's own
+  // cookies, never by navigating the page, and subject to the network policy.
+  private async _downloadMedia(tab: Tab, selector: string): Promise<void> {
+    const url = await tab.page.locator(selector).first().evaluate(element => {
+      const media = element as HTMLMediaElement & HTMLImageElement & HTMLAnchorElement;
+      const candidate = media.currentSrc || media.src || media.href || element.closest('a')?.href || element.querySelector('img,video,audio,source')?.getAttribute('src') || '';
+      return candidate ? new URL(candidate, document.baseURI).href : '';
+    }, undefined, { timeout: 3_000 });
+    if (!url || !/^https?:/.test(url))
+      throw new PlaySpanError('invalid_request', 'The element has no media or link address to download');
+    if (await this._network.isBlockedUrl(url))
+      throw new PlaySpanError('website_blocked', 'The worker\'s network policy does not allow this address (private or local network)');
+    const id = 'dl_' + crypto.randomBytes(9).toString('base64url');
+    const name = safeFileName(decodeURIComponent(new URL(url).pathname.split('/').pop() || 'download'));
+    const entry: Download & { path?: string } = { id, tabId: tab.id, suggestedFilename: name, url: this._control.private ? '' : url, state: 'in_progress' };
+    this._downloads.set(id, entry);
+    this._resolveWaiters(tab.id, 'download', { id });
+    this.events.push('download', { id, state: 'in_progress' });
+    try {
+      const response = await tab.page.context().request.get(url, { timeout: 60_000, maxRedirects: 5 });
+      if (!response.ok())
+        throw new Error(`HTTP ${response.status()}`);
+      const body = await response.body();
+      const target = path.join(this._init.sessionDir, 'downloads', id);
+      await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+      await fs.promises.writeFile(target, body, { mode: 0o600 });
+      entry.path = target;
+      entry.sizeBytes = body.length;
+      entry.state = 'completed';
+    } catch (error) {
+      entry.state = 'failed';
+      entry.error = toPlaySpanError(error).message;
+    }
+    this.events.push('download', { id, state: entry.state });
+    if (entry.state === 'failed')
+      throw new PlaySpanError('execution_error', `The download failed: ${entry.error}`);
   }
 
   private _tab(tabId?: string): Tab {
@@ -300,6 +430,7 @@ export class BrowserSession {
         url: tab.page.url(),
         title: await tab.page.title().catch(() => ''),
         active: tab.id === this._activeTabId,
+        openedBy: tab.openedBy,
       });
     }
     return tabs;
@@ -448,8 +579,8 @@ export class BrowserSession {
       case 'newTab': {
         // The blank page a browser opens with is reused for the first new tab, so a session does not keep an empty
         // tab next to the one the agent works in.
-        const blank = [...this._tabs.values()].find(candidate => !candidate.used && !candidate.page.isClosed() && candidate.page.url() === 'about:blank');
-        const tab = blank ?? this._registerPage(await this._context!.newPage());
+        const blank = [...this._tabs.values()].find(candidate => !candidate.used && candidate.openedBy === 'agent' && !candidate.page.isClosed() && candidate.page.url() === 'about:blank');
+        const tab = blank ?? await this._newPage('agent');
         this._activeTabId = tab.id;
         this._updateStreamPage();
         return { partial: { ok: true, tab: (await this._tabSummaries()).find(item => item.tabId === tab.id) }, tabId: tab.id };
@@ -487,14 +618,54 @@ export class BrowserSession {
       }
       case 'downloads':
         return { partial: { ok: true, downloads: [...this._downloads.values()].map(({ path: _path, ...download }) => download) } };
+      case 'claimTab': {
+        const tab = this._tab(command.tabId);
+        tab.openedBy = 'agent';
+        this._activeTabId = tab.id;
+        this._updateStreamPage();
+        this._broadcastSession();
+        return { partial: { ok: true, tab: (await this._tabSummaries()).find(item => item.tabId === tab.id) }, tabId: tab.id };
+      }
+      case 'recordingStart': {
+        const tab = this._tab(command.tabId);
+        this._activeTabId = tab.id;
+        this._updateStreamPage();
+        return { partial: { ok: true, recording: await this.recordings.start(tab.page, tab.id, command.options ?? {}, this._control.generation) }, tabId: tab.id };
+      }
+      case 'recordingStatus':
+        return { partial: { ok: true, recording: this.recordings.status(command.recordingId) } };
+      case 'recordingCancel':
+        return { partial: { ok: true, recording: this.recordings.cancel(command.recordingId) } };
+      case 'setAiCursor':
+        this._aiCursor = command.visible;
+        this._applyAiCursorAll();
+        return { partial: { ok: true } };
+      case 'playwright': {
+        const tab = this._tab(command.tabId);
+        const action = command.action;
+        if (action.name === 'waitForEvent')
+          return { partial: { ok: true, value: await this._waitForEvent(tab, action.event, Math.min(action.timeoutMs ?? 30_000, 120_000)) }, tabId: tab.id };
+        if (action.name === 'fileChooserSetFiles') {
+          if (!tab.fileChooser || tab.fileChooserId !== action.fileChooserId)
+            throw new PlaySpanError('invalid_request', 'That file chooser is no longer open');
+          const files = action.uploadIds.map(id => this._uploadPath(id));
+          const chooser = tab.fileChooser;
+          tab.fileChooser = undefined;
+          tab.fileChooserId = undefined;
+          await chooser.setFiles(files);
+          this._notifyFileChooserDone(tab.id);
+          return { partial: { ok: true }, tabId: tab.id };
+        }
+        if (action.name === 'locator' && action.operation === 'downloadMedia') {
+          await this._downloadMedia(tab, action.selector);
+          return { partial: { ok: true }, tabId: tab.id };
+        }
+        const partial = await executePageCommand(tab.page, command, { engine: this.engine, isBlockedUrl: url => this._network.isBlockedUrl(url) });
+        return { partial, tabId: tab.id };
+      }
       case 'setInputFiles': {
         const tab = this._tab(command.tabId);
-        const files = command.uploadIds.map(id => {
-          const upload = this._uploads.get(id);
-          if (!upload)
-            throw new PlaySpanError('not_found', `Upload "${id}" does not exist in this session`);
-          return upload.path;
-        });
+        const files = command.uploadIds.map(id => this._uploadPath(id));
         const element = await resolveSnapshotElement(tab.page, command.ref);
         if (!element)
           throw new PlaySpanError('ref_not_found', `Element ref "${command.ref}" is stale or unknown. Take a fresh snapshot.`);
@@ -506,6 +677,28 @@ export class BrowserSession {
         const partial = await executePageCommand(tab.page, command, { engine: this.engine, isBlockedUrl: url => this._network.isBlockedUrl(url) });
         return { partial, tabId: tab.id };
       }
+    }
+  }
+
+  private _uploadPath(id: string): string {
+    const upload = this._uploads.get(id);
+    if (!upload)
+      throw new PlaySpanError('not_found', `Upload "${id}" does not exist in this session`);
+    return upload.path;
+  }
+
+  private _notifyFileChooserDone(tabId: string) {
+    for (const viewer of this._viewers.values())
+      viewer.sendJSON({ type: 'file-chooser-done', tabId });
+  }
+
+  // The server opens a page itself (agent newTab, a viewer's new tab); the page event then knows who asked.
+  private async _newPage(openedBy: 'agent' | 'person'): Promise<Tab> {
+    this._pendingOpener = openedBy;
+    try {
+      return this._registerPage(await this._context!.newPage());
+    } finally {
+      this._pendingOpener = undefined;
     }
   }
 
@@ -522,6 +715,10 @@ export class BrowserSession {
       return;
     const wasPrivate = this._control.private;
     this._control = change.state;
+    // Frames of a recording would show what the person does or types; the recording ends with the agent's control.
+    if (this._control.private || change.fencesAgent)
+      this.recordings.abortRunning(this._control.private ? 'Private sign-in started; the recording was discarded' : 'A person took control; the recording was discarded');
+    this._applyAiCursorAll();
     if (change.fencesAgent) {
       for (const inFlight of this._inFlight.values())
         inFlight.controller.abort(new PlaySpanError('stale_control', 'A person took control while the command ran', { sideEffect: inFlight.mutating ? 'uncertain' : 'none' }));
@@ -688,6 +885,7 @@ export class BrowserSession {
     });
     this._touch();
     await chooser.setFiles(files);
+    this._notifyFileChooserDone(tab.id);
   }
 
   // Brings the window of a headed browser, with the active tab, to the front of the person's screen.
@@ -722,7 +920,7 @@ export class BrowserSession {
     if (this._control.controller !== 'human' || this._control.humanViewerId !== viewerId)
       throw new PlaySpanError('forbidden', 'Take control before you change tabs');
     if (action === 'new') {
-      const tab = this._registerPage(await this._context!.newPage());
+      const tab = await this._newPage('person');
       this._activeTabId = tab.id;
     } else if (action === 'select') {
       this._activeTabId = this._tab(tabId).id;
@@ -834,6 +1032,7 @@ export class BrowserSession {
     }
     for (const inFlight of this._inFlight.values())
       inFlight.controller.abort(new PlaySpanError('session_terminated', 'The browser session ended while the command ran', { sideEffect: inFlight.mutating ? 'uncertain' : 'none' }));
+    this.recordings.abortRunning('The browser session ended');
     await this.stream.dispose();
     const context = this._context;
     this._context = undefined;

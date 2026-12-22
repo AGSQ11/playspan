@@ -131,6 +131,7 @@ export class SessionManager {
         ...(request.name ? { name: request.name } : {}),
         labels: request.labels ?? {},
         interaction: request.policy?.interaction ?? 'interactive',
+        aiCursor: request.aiCursor ?? true,
         viewport: request.viewport ?? { width: 1280, height: 720 },
         idleTimeoutMs: Math.min(request.idleTimeoutMs ?? this._config.limits.idleTimeoutMs, this._config.limits.idleTimeoutMs),
         maxLifetimeMs: Math.min(request.maxLifetimeMs ?? this._config.limits.maxLifetimeMs, this._config.limits.maxLifetimeMs),
