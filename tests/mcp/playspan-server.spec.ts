@@ -68,11 +68,11 @@ test('runs commands in one stable session', async ({ playspan, server }) => {
   expect(again.body.tabs.length).toBe(1);
 });
 
-test('does not offer arbitrary page JavaScript', async ({ playspan }) => {
+test('runs page JavaScript for the agent', async ({ playspan }) => {
   const session = await playspan.createSession();
   const result = await playspan.command(session, { method: 'evaluate', expression: '1+1' });
-  expect(result.status).toBe(400);
-  expect(result.body.error.code).toBe('invalid_request');
+  expect(result.status).toBe(200);
+  expect(result.body.value).toBe(2);
 });
 
 test('hides a session from another subject', async ({ playspan }) => {
