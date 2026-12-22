@@ -340,6 +340,17 @@ Beyond navigation, snapshots and input, the agent API covers what a person does 
 - **`domCuaScroll`:** scrolls from a snapshot ref's centre or from the viewport centre.
 - **Input lists:** `input {events}` runs up to 500 low-level events in order, as a person gives input (see below).
 - **Agent clipboard:** `clipboardRead` and `clipboardWrite {text}` use the session's own clipboard (see below).
+- **Popups:** `waitForEvent` with `event: popup` returns `{tabId}` of the next tab the page opens.
+- **PDF:** `pdf {format?, landscape?, printBackground?, scale?, pageRanges?}` returns the tab printed to PDF as base64
+  (Chromium, also headed; at most 25 MiB).
+- **Permissions:** `grantPermissions {permissions, origin?}` and `clearPermissions` set the session's browser
+  permissions (Playwright's names). A client decides who may grant what (CodeSpan asks the person for camera,
+  microphone and location).
+- **Sign-in and certificate dialogs:** a navigation the browser refuses for HTTP authentication or a certificate error
+  fails with a hint, and `getDialog` returns a dialog of type `auth` or `certificate` (with `url`). `handleDialog`
+  accepts an `auth` dialog with `username` and `password` (kept for that origin for the rest of the session) and opens
+  the page again; it accepts a `certificate` dialog by ignoring certificate errors for that tab while it stays on that
+  host (Chromium; the exception ends before the tab opens another host). Dismissing leaves the page refused.
 
 ### Input lists
 
@@ -487,6 +498,10 @@ Removal: `systemctl disable --now playspan-server`, remove the unit and `/etc/pl
 - Clipboard: the viewer can paste text the person chose; copying from the remote page to the person's clipboard is not
   offered. The agent's clipboard is separate from both.
 - Touch input in an agent's input list needs a Chromium session; touch gestures show no AI cursor.
+- PDF and certificate exceptions need a Chromium session. A certificate exception lasts while the tab stays on that
+  host; an open connection to it may still be reused afterwards.
+- Native `<select>` lists and browser permission prompts are not shown to viewers; the agent selects options with
+  `select`/`selectOption` and grants permissions with `grantPermissions`.
 - A server restart ends all live sessions; only persistent profiles survive.
 - Incremental snapshots (above) belong to the MCP tools; the server protocol returns full observations.
 - Firefox and WebKit were not run on the reference host.

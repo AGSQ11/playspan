@@ -1710,6 +1710,14 @@
             "promptText": {
               "type": "string"
             },
+            "username": {
+              "type": "string",
+              "maxLength": 1000
+            },
+            "password": {
+              "type": "string",
+              "maxLength": 1000
+            },
             "tabId": {
               "type": "string"
             }
@@ -1925,7 +1933,8 @@
                       "type": "string",
                       "enum": [
                         "download",
-                        "filechooser"
+                        "filechooser",
+                        "popup"
                       ]
                     },
                     "timeoutMs": {
@@ -3302,6 +3311,104 @@
             "text"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "pdf"
+            },
+            "landscape": {
+              "type": "boolean"
+            },
+            "printBackground": {
+              "type": "boolean"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "A3",
+                "A4",
+                "A5",
+                "Legal",
+                "Letter",
+                "Tabloid"
+              ]
+            },
+            "scale": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 2
+            },
+            "pageRanges": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "tabId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "grantPermissions"
+            },
+            "permissions": {
+              "minItems": 1,
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "geolocation",
+                  "notifications",
+                  "camera",
+                  "microphone",
+                  "clipboard-read",
+                  "clipboard-write",
+                  "midi",
+                  "background-sync",
+                  "ambient-light-sensor",
+                  "accelerometer",
+                  "gyroscope",
+                  "magnetometer",
+                  "payment-handler",
+                  "storage-access",
+                  "local-fonts"
+                ]
+              }
+            },
+            "origin": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          "required": [
+            "method",
+            "permissions"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "clearPermissions"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -3970,6 +4077,14 @@
                 "promptText": {
                   "type": "string"
                 },
+                "username": {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                "password": {
+                  "type": "string",
+                  "maxLength": 1000
+                },
                 "tabId": {
                   "type": "string"
                 }
@@ -4185,7 +4300,8 @@
                           "type": "string",
                           "enum": [
                             "download",
-                            "filechooser"
+                            "filechooser",
+                            "popup"
                           ]
                         },
                         "timeoutMs": {
@@ -5562,6 +5678,104 @@
                 "text"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "pdf"
+                },
+                "landscape": {
+                  "type": "boolean"
+                },
+                "printBackground": {
+                  "type": "boolean"
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "A3",
+                    "A4",
+                    "A5",
+                    "Legal",
+                    "Letter",
+                    "Tabloid"
+                  ]
+                },
+                "scale": {
+                  "type": "number",
+                  "minimum": 0.1,
+                  "maximum": 2
+                },
+                "pageRanges": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "tabId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "grantPermissions"
+                },
+                "permissions": {
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "geolocation",
+                      "notifications",
+                      "camera",
+                      "microphone",
+                      "clipboard-read",
+                      "clipboard-write",
+                      "midi",
+                      "background-sync",
+                      "ambient-light-sensor",
+                      "accelerometer",
+                      "gyroscope",
+                      "magnetometer",
+                      "payment-handler",
+                      "storage-access",
+                      "local-fonts"
+                    ]
+                  }
+                },
+                "origin": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              },
+              "required": [
+                "method",
+                "permissions"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "const": "clearPermissions"
+                }
+              },
+              "required": [
+                "method"
+              ],
+              "additionalProperties": false
             }
           ]
         },
@@ -5966,13 +6180,18 @@
                     "alert",
                     "confirm",
                     "prompt",
-                    "beforeunload"
+                    "beforeunload",
+                    "auth",
+                    "certificate"
                   ]
                 },
                 "message": {
                   "type": "string"
                 },
                 "defaultPrompt": {
+                  "type": "string"
+                },
+                "url": {
                   "type": "string"
                 }
               },
@@ -5984,6 +6203,23 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "pdf": {
+          "type": "object",
+          "properties": {
+            "base64": {
+              "type": "string"
+            },
+            "sizeBytes": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "base64",
+            "sizeBytes"
           ]
         },
         "downloads": {
