@@ -49,7 +49,10 @@ export function encodeFrame(header: { seq: number, tabId: string, viewportWidth:
 export class StreamHub {
   private _viewers = new Map<string, StreamViewer>();
   private _page: { tabId: string, page: playwright.Page } | undefined;
-  private _running: { tabId: string, page: playwright.Page, fps: number, quality: number, width: number, height: number } | undefined;
+  private _running: { tabId: string, page: playwright.Page, fps: number, quality: number, width: number, height: number, path?: string } | undefined;
+  // While a recording runs, the screencast keeps its page and settings (a restart would cut the video file) and runs
+  // even when nobody watches.
+  private _recording: { tabId: string, page: playwright.Page, fps: number, quality: number, width: number, height: number, path: string } | undefined;
   private _latest: Frame | undefined;
   private _pending = new Map<string, Frame>();
   private _seq = 0;
@@ -102,8 +105,38 @@ export class StreamHub {
     await this._reconcileChain;
   }
 
+  // Starts recording the page into a WebM file; the file is complete once `stopRecording` resolves.
+  async startRecording(recording: { tabId: string, page: playwright.Page, fps: number, quality: number, width: number, height: number, path: string }) {
+    if (this._recording)
+      throw new Error('A recording is already running in this session');
+    this._recording = recording;
+    this.reconcile();
+    await this.settled();
+    if (this._running?.path !== recording.path) {
+      this._recording = undefined;
+      this.reconcile();
+      throw new Error('The browser could not start recording this page');
+    }
+  }
+
+  async stopRecording() {
+    if (!this._recording)
+      return;
+    this._recording = undefined;
+    this.reconcile();
+    await this.settled();
+  }
+
+  isRecording(): boolean {
+    return !!this._recording;
+  }
+
   private _wanted() {
-    if (this._disposed || !this._page || this._page.page.isClosed())
+    if (this._disposed)
+      return undefined;
+    if (this._recording)
+      return this._recording.page.isClosed() ? undefined : this._recording;
+    if (!this._page || this._page.page.isClosed())
       return undefined;
     const viewers = [...this._viewers.values()].filter(viewer => viewer.visible && this._eligible(viewer));
     if (!viewers.length)
@@ -112,13 +145,13 @@ export class StreamHub {
     const quality = Math.min(this._limits.quality, Math.max(...viewers.map(viewer => viewer.quality ?? this._limits.quality)));
     const width = Math.min(this._limits.maxWidth, Math.max(...viewers.map(viewer => viewer.maxWidth ?? this._limits.maxWidth)));
     const height = Math.min(this._limits.maxHeight, Math.max(...viewers.map(viewer => viewer.maxHeight ?? this._limits.maxHeight)));
-    return { ...this._page, fps, quality, width, height };
+    return { ...this._page, fps, quality, width, height, path: undefined as string | undefined };
   }
 
   private async _reconcile() {
     const wanted = this._wanted();
     const running = this._running;
-    if (running && wanted && running.page === wanted.page && running.fps === wanted.fps && running.quality === wanted.quality && running.width === wanted.width && running.height === wanted.height)
+    if (running && wanted && running.page === wanted.page && running.fps === wanted.fps && running.quality === wanted.quality && running.width === wanted.width && running.height === wanted.height && running.path === wanted.path)
       return;
     if (running) {
       this._running = undefined;
@@ -134,6 +167,7 @@ export class StreamHub {
         size: { width: wanted.width, height: wanted.height },
         quality: wanted.quality,
         fps: wanted.fps,
+        ...(wanted.path ? { path: wanted.path } : {}),
         onFrame: async ({ data, viewportWidth, viewportHeight }) => {
           if (this._running?.page !== wanted.page)
             return;

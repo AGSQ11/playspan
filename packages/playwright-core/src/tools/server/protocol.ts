@@ -163,6 +163,9 @@ export const tabSummarySchema = z.object({
   url: z.string(),
   title: z.string(),
   active: z.boolean(),
+  // Who opened the tab: the agent, the person (at the window or in a viewer) or the page (a popup). A tab the
+  // person opened becomes the agent's when the agent claims it.
+  openedBy: z.enum(['agent', 'person', 'page']).optional(),
 });
 export type TabSummary = z.infer<typeof tabSummarySchema>;
 
@@ -223,6 +226,8 @@ export const createSessionRequestSchema = z.object({
   policy: z.object({ interaction: z.enum(['observe', 'interactive']) }).strict().optional(),
   idleTimeoutMs: z.number().int().positive().optional(),
   maxLifetimeMs: z.number().int().positive().optional(),
+  // Shows the agent's pointer as an AI cursor in the page (default true).
+  aiCursor: z.boolean().optional(),
 }).strict();
 export type CreateSessionRequest = z.infer<typeof createSessionRequestSchema>;
 
@@ -247,7 +252,61 @@ export const locatorOperationSchema = z.enum([
   'setChecked',
   'textContent',
   'waitFor',
+  'evaluate',
+  'downloadMedia',
 ]);
+
+const expressionKindSchema = z.enum(['string', 'function']);
+
+// The restricted action list of a recording (the same list as CodeSpan's in-app browser recording).
+const recordingDurationSchema = z.number().int().nonnegative().max(90_000);
+const recordingSelectorSchema = z.string().trim().min(1).max(2_000);
+export const recordingActionSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('wait'), durationMs: recordingDurationSchema }).strict(),
+  z.object({ type: z.literal('click'), selector: recordingSelectorSchema.optional(), x: z.number().optional(), y: z.number().optional(), button: mouseButtonSchema.optional(), doubleClick: z.boolean().optional(), delayAfterMs: recordingDurationSchema.optional() }).strict(),
+  z.object({ type: z.literal('type'), selector: recordingSelectorSchema, text: z.string().max(100_000), delayAfterMs: recordingDurationSchema.optional() }).strict(),
+  z.object({ type: z.literal('hover'), selector: recordingSelectorSchema.optional(), x: z.number().optional(), y: z.number().optional(), durationMs: recordingDurationSchema.optional(), delayAfterMs: recordingDurationSchema.optional() }).strict(),
+  z.object({ type: z.literal('move'), x: z.number(), y: z.number(), durationMs: recordingDurationSchema.optional(), delayAfterMs: recordingDurationSchema.optional() }).strict(),
+  z.object({ type: z.literal('scroll'), deltaX: z.number().optional(), deltaY: z.number(), durationMs: recordingDurationSchema.optional(), delayAfterMs: recordingDurationSchema.optional() }).strict(),
+  z.object({ type: z.literal('scrollTo'), selector: recordingSelectorSchema.optional(), x: z.number().optional(), y: z.number().optional(), durationMs: recordingDurationSchema.optional(), delayAfterMs: recordingDurationSchema.optional() }).strict(),
+  z.object({ type: z.literal('wheel'), deltaX: z.number().optional(), deltaY: z.number(), times: z.number().int().min(1).max(100).optional(), intervalMs: recordingDurationSchema.optional(), delayAfterMs: recordingDurationSchema.optional() }).strict(),
+  z.object({ type: z.literal('drag'), path: z.array(pointSchema).min(2).max(200), durationMs: recordingDurationSchema.optional(), delayAfterMs: recordingDurationSchema.optional() }).strict(),
+  z.object({ type: z.literal('waitFor'), selector: recordingSelectorSchema, state: z.enum(['attached', 'detached', 'visible', 'hidden']).optional(), timeoutMs: z.number().int().positive().max(30_000).optional(), delayAfterMs: recordingDurationSchema.optional() }).strict(),
+]);
+export type RecordingAction = z.infer<typeof recordingActionSchema>;
+
+export const recordingOptionsSchema = z.object({
+  viewport: z.object({ width: z.number().int().min(320).max(3840), height: z.number().int().min(320).max(2160) }).strict().optional(),
+  fps: z.number().int().min(1).max(60).optional(),
+  jpegQuality: z.number().int().min(1).max(100).optional(),
+  maxDurationMs: z.number().int().min(1_000).max(90_000).optional(),
+  settleMs: recordingDurationSchema.optional(),
+  showCursor: z.boolean().optional(),
+  actions: z.array(recordingActionSchema).max(500).optional(),
+}).strict();
+export type RecordingOptions = z.infer<typeof recordingOptionsSchema>;
+
+export const recordingJobSchema = z.object({
+  id: z.string(),
+  tabId: z.string(),
+  status: z.enum(['running', 'completed', 'failed', 'cancelled']),
+  phase: z.enum(['preparing', 'capturing', 'finalizing', 'completed', 'failed', 'cancelled']),
+  progress: z.number().min(0).max(1),
+  startedAt: z.number(),
+  updatedAt: z.number(),
+  // Present when completed; the bytes are at GET /v1/sessions/:id/recordings/:recordingId.
+  artifact: z.object({
+    mimeType: z.literal('video/webm'),
+    width: z.number().int(),
+    height: z.number().int(),
+    fps: z.number(),
+    durationMs: z.number(),
+    frameCount: z.number().int(),
+    sizeBytes: z.number().int(),
+  }).optional(),
+  error: z.string().optional(),
+});
+export type RecordingJob = z.infer<typeof recordingJobSchema>;
 
 export const playwrightActionSchema = z.discriminatedUnion('name', [
   z.object({ name: z.literal('domSnapshot') }).strict(),
@@ -255,6 +314,13 @@ export const playwrightActionSchema = z.discriminatedUnion('name', [
   z.object({ name: z.literal('elementScreenshot'), x: z.number(), y: z.number(), includeNonInteractable: z.boolean().optional() }).strict(),
   z.object({ name: z.literal('waitForLoadState'), state: z.enum(['load', 'domcontentloaded', 'networkidle']).optional(), timeoutMs: timeoutSchema }).strict(),
   z.object({ name: z.literal('waitForURL'), url: z.string().min(1), waitUntil: z.enum(['load', 'domcontentloaded', 'networkidle', 'commit']).optional(), timeoutMs: timeoutSchema }).strict(),
+  // Runs page JavaScript. The result must be JSON-serializable; private text is removed from it.
+  z.object({ name: z.literal('evaluate'), expression: z.string().min(1).max(100_000), expressionKind: expressionKindSchema, arg: z.unknown().optional(), timeoutMs: timeoutSchema }).strict(),
+  // Waits for the next download or file chooser of the tab; an unanswered file chooser is returned at once.
+  // The value is {id} for a download and {id, isMultiple} for a file chooser.
+  z.object({ name: z.literal('waitForEvent'), event: z.enum(['download', 'filechooser']), timeoutMs: z.number().int().positive().max(120_000).optional() }).strict(),
+  // Answers a file chooser with files uploaded to this session.
+  z.object({ name: z.literal('fileChooserSetFiles'), fileChooserId: z.string().min(1), uploadIds: z.array(idSchema).min(1).max(20), timeoutMs: timeoutSchema }).strict(),
   z.object({
     name: z.literal('locator'),
     selector: z.string().min(1),
@@ -269,6 +335,10 @@ export const playwrightActionSchema = z.discriminatedUnion('name', [
     modifiers: z.array(keyModifierSchema).optional(),
     state: z.enum(['attached', 'detached', 'visible', 'hidden']).optional(),
     selections: z.array(z.object({ value: z.string().optional(), label: z.string().optional(), index: z.number().int().nonnegative().optional() }).strict()).min(1).optional(),
+    // For the evaluate operation: the function receives the element and arg.
+    expression: z.string().min(1).max(100_000).optional(),
+    expressionKind: expressionKindSchema.optional(),
+    arg: z.unknown().optional(),
     timeoutMs: timeoutSchema,
   }).strict(),
 ]);
@@ -337,6 +407,15 @@ export const commandSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('list') }).strict(),
   z.object({ method: z.literal('downloads') }).strict(),
   z.object({ method: z.literal('setInputFiles'), ref: z.string().min(1), uploadIds: z.array(idSchema).min(1).max(20), tabId: tabIdSchema }).strict(),
+  z.object({ method: z.literal('evaluate'), expression: z.string().min(1).max(100_000), tabId: tabIdSchema }).strict(),
+  // Scrolls from the centre of a snapshot ref (nodeId), or from the centre of the viewport.
+  z.object({ method: z.literal('domCuaScroll'), nodeId: z.string().min(1).optional(), scrollX: z.number(), scrollY: z.number(), tabId: tabIdSchema }).strict(),
+  // Hands a tab the person opened to the agent.
+  z.object({ method: z.literal('claimTab'), tabId: z.string().min(1) }).strict(),
+  z.object({ method: z.literal('recordingStart'), options: recordingOptionsSchema.optional(), tabId: tabIdSchema }).strict(),
+  z.object({ method: z.literal('recordingStatus'), recordingId: z.string().min(1) }).strict(),
+  z.object({ method: z.literal('recordingCancel'), recordingId: z.string().min(1) }).strict(),
+  z.object({ method: z.literal('setAiCursor'), visible: z.boolean() }).strict(),
 ]);
 export type Command = z.infer<typeof commandSchema>;
 export type CommandMethod = Command['method'];
@@ -420,6 +499,7 @@ export const commandResultSchema = z.object({
   element: snapshotElementSchema.optional(),
   dialog: z.object({ type: z.enum(['alert', 'confirm', 'prompt', 'beforeunload']), message: z.string(), defaultPrompt: z.string().optional() }).nullable().optional(),
   downloads: z.array(downloadSchema).optional(),
+  recording: recordingJobSchema.optional(),
   error: errorSchema.optional(),
   tabId: z.string().optional(),
   openTabIds: z.array(z.string()),
@@ -572,6 +652,8 @@ export const viewerServerMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('input-rejected'), error: errorSchema }),
   z.object({ type: z.literal('pong'), at: z.number().optional() }),
   z.object({ type: z.literal('file-chooser'), tabId: z.string(), multiple: z.boolean() }),
+  // The file chooser was answered (by the agent or another viewer); a viewer stops asking for a file.
+  z.object({ type: z.literal('file-chooser-done'), tabId: z.string() }),
   z.object({ type: z.literal('error'), error: errorSchema }),
 ]);
 export type ViewerServerMessage = z.infer<typeof viewerServerMessageSchema>;

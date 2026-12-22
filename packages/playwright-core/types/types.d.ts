@@ -11724,9 +11724,10 @@ export interface Browser {
 
         /**
          * Cursor decoration shown for pointer actions. `"pointer"` (the default) renders a mouse pointer that animates from
-         * the previous action point to the next one. `"none"` disables the cursor decoration.
+         * the previous action point to the next one. `"none"` disables the cursor decoration. `"ai"` renders a coloured
+         * pointer with an "AI" badge, for an agent whose actions a person watches.
          */
-        cursor?: "none"|"pointer";
+        cursor?: "none"|"pointer"|"ai";
 
         /**
          * Styles of the action decorations.
@@ -18249,9 +18250,10 @@ export interface BrowserType<Unused = {}> {
 
         /**
          * Cursor decoration shown for pointer actions. `"pointer"` (the default) renders a mouse pointer that animates from
-         * the previous action point to the next one. `"none"` disables the cursor decoration.
+         * the previous action point to the next one. `"none"` disables the cursor decoration. `"ai"` renders a coloured
+         * pointer with an "AI" badge, for an agent whose actions a person watches.
          */
-        cursor?: "none"|"pointer";
+        cursor?: "none"|"pointer"|"ai";
 
         /**
          * Styles of the action decorations.
@@ -19023,9 +19025,10 @@ export interface Screencast {
   showActions(options?: {
     /**
      * Cursor decoration shown for pointer actions. `"pointer"` (the default) renders a mouse pointer that animates from
-     * the previous action point to the next one. `"none"` disables the cursor decoration.
+     * the previous action point to the next one. `"none"` disables the cursor decoration. `"ai"` renders a coloured
+     * pointer with an "AI" badge, for an agent whose actions a person watches.
      */
-    cursor?: "none"|"pointer";
+    cursor?: "none"|"pointer"|"ai";
 
     /**
      * How long each annotation is displayed in milliseconds. Defaults to `500`.
@@ -24813,9 +24816,10 @@ export interface Electron {
 
         /**
          * Cursor decoration shown for pointer actions. `"pointer"` (the default) renders a mouse pointer that animates from
-         * the previous action point to the next one. `"none"` disables the cursor decoration.
+         * the previous action point to the next one. `"none"` disables the cursor decoration. `"ai"` renders a coloured
+         * pointer with an "AI" badge, for an agent whose actions a person watches.
          */
-        cursor?: "none"|"pointer";
+        cursor?: "none"|"pointer"|"ai";
 
         /**
          * Styles of the action decorations.
@@ -25595,9 +25599,10 @@ export interface AndroidDevice {
 
         /**
          * Cursor decoration shown for pointer actions. `"pointer"` (the default) renders a mouse pointer that animates from
-         * the previous action point to the next one. `"none"` disables the cursor decoration.
+         * the previous action point to the next one. `"none"` disables the cursor decoration. `"ai"` renders a coloured
+         * pointer with an "AI" badge, for an agent whose actions a person watches.
          */
-        cursor?: "none"|"pointer";
+        cursor?: "none"|"pointer"|"ai";
 
         /**
          * Styles of the action decorations.
@@ -26985,9 +26990,10 @@ export interface BrowserContextOptions {
 
       /**
        * Cursor decoration shown for pointer actions. `"pointer"` (the default) renders a mouse pointer that animates from
-       * the previous action point to the next one. `"none"` disables the cursor decoration.
+       * the previous action point to the next one. `"none"` disables the cursor decoration. `"ai"` renders a coloured
+       * pointer with an "AI" badge, for an agent whose actions a person watches.
        */
-      cursor?: "none"|"pointer";
+      cursor?: "none"|"pointer"|"ai";
 
       /**
        * Styles of the action decorations.

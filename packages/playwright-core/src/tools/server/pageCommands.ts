@@ -16,8 +16,9 @@
 
 // Runs one page command. The mapping of each command to Playwright calls follows the CodeSpan managed browser
 // adapter (apps/codespan-cli/packages/adapters/src/browser/page-command.ts and playwright-command.ts, Apache-2.0).
-// Differences: no arbitrary page JavaScript (`evaluate` is not part of the protocol), engine-neutral page state,
-// and every text or image result leaves out sensitive field values.
+// Differences: engine-neutral page state, page JavaScript runs only through `evaluate` (refused in private mode by
+// the session, its result cleaned of sensitive field values), and every text or image result leaves out sensitive
+// field values.
 
 import { PlaySpanError } from './errors';
 import { capturePageSnapshot, redactText, resolveSnapshotElement, resolveSnapshotPoint, sensitiveFieldSelector, sensitiveValues } from './pageSnapshot';
@@ -119,10 +120,13 @@ export async function readPageState(page: playwright.Page, engine: PageCommandCo
   };
 }
 
+// The AI cursor is for the people watching; a screenshot for the agent leaves it out so it never covers the page.
+const hideAiCursorStyle = 'x-pw-glass::part(action-cursor) { visibility: hidden !important; }';
+
 async function screenshot(page: playwright.Page, options: { fullPage?: boolean, clip?: { x: number, y: number, width: number, height: number } }, element?: playwright.ElementHandle<Element>): Promise<PageResult> {
   // Sensitive fields are painted over, so a screenshot cannot show what the snapshot hides.
   const mask = [page.locator(sensitiveFieldSelector)];
-  const image = element ? await element.screenshot({ type: 'png', mask }) : await page.screenshot({ type: 'png', fullPage: options.fullPage, clip: options.clip, mask });
+  const image = element ? await element.screenshot({ type: 'png', mask, style: hideAiCursorStyle }) : await page.screenshot({ type: 'png', fullPage: options.fullPage, clip: options.clip, mask, style: hideAiCursorStyle });
   return { ok: true, image: { base64: image.toString('base64'), mimeType: 'image/png' } };
 }
 
@@ -171,6 +175,52 @@ async function redacted<T>(page: playwright.Page, value: T): Promise<T> {
   return value;
 }
 
+// Page script results can nest the values of sensitive fields anywhere.
+async function redactedDeep<T>(page: playwright.Page, value: T): Promise<T> {
+  const values = await sensitiveValues(page);
+  if (!values.length)
+    return value;
+  const visit = (item: unknown): unknown => {
+    if (typeof item === 'string')
+      return redactText(item, values);
+    if (Array.isArray(item))
+      return item.map(visit);
+    if (item && typeof item === 'object')
+      return Object.fromEntries(Object.entries(item).map(([key, entry]) => [key, visit(entry)]));
+    return item;
+  };
+  return visit(value) as T;
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new PlaySpanError('timeout', `${what} did not finish within ${timeoutMs} ms; it may have taken effect`, { sideEffect: 'uncertain' })), timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer)
+      clearTimeout(timer);
+  }
+}
+
+const evaluateTimeoutMs = 30_000;
+
+// Runs page JavaScript in the page. The source is evaluated inside the page, never in the worker: a function source
+// is turned into a function there and called with the argument (and the element, for a locator).
+export async function evaluateInPage(page: playwright.Page, expression: string, kind: 'string' | 'function', arg: unknown, timeoutMs: number | undefined, element?: playwright.Locator): Promise<unknown> {
+  const timeout = Math.min(evaluateTimeoutMs, Math.max(1, timeoutMs ?? evaluateTimeoutMs));
+  let run: Promise<unknown>;
+  if (element)
+    run = element.evaluate((node, { source, arg }) => (0, eval)('(' + source + ')')(node, arg), { source: expression, arg }, { timeout: Math.min(timeout, actionTimeoutMs) });
+  else if (kind === 'function')
+    run = page.evaluate(({ source, arg }) => (0, eval)('(' + source + ')')(arg), { source: expression, arg });
+  else
+    run = page.evaluate(expression);
+  return await redactedDeep(page, await withTimeout(run, timeout, 'The page script'));
+}
+
 async function runLocator(page: playwright.Page, action: Extract<PlaywrightAction, { name: 'locator' }>): Promise<unknown> {
   const locator = page.locator(action.selector);
   const timeout = boundedTimeout(action.timeoutMs);
@@ -216,6 +266,12 @@ async function runLocator(page: playwright.Page, action: Extract<PlaywrightActio
     case 'waitFor':
       await locator.waitFor({ state: action.state ?? 'visible', timeout });
       return undefined;
+    case 'evaluate':
+      if (!action.expression)
+        throw new PlaySpanError('invalid_request', 'Locator evaluate needs an expression');
+      return await evaluateInPage(page, action.expression, 'function', action.arg, action.timeoutMs, locator);
+    case 'downloadMedia':
+      throw new PlaySpanError('capability_unsupported', 'downloadMedia is handled by the session');
   }
 }
 
@@ -253,6 +309,11 @@ async function runPlaywrightAction(page: playwright.Page, action: PlaywrightActi
       const value = await runLocator(page, action);
       return value === undefined ? { ok: true } : { ok: true, value };
     }
+    case 'evaluate':
+      return { ok: true, value: await evaluateInPage(page, action.expression, action.expressionKind, action.arg, action.timeoutMs) };
+    case 'waitForEvent':
+    case 'fileChooserSetFiles':
+      throw new PlaySpanError('capability_unsupported', `${action.name} is handled by the session`);
   }
 }
 
@@ -356,6 +417,14 @@ export async function executePageCommand(page: playwright.Page, command: Command
     case 'browserViewportReset':
       await page.setViewportSize({ width: 1280, height: 720 });
       return { ok: true };
+    case 'evaluate':
+      return { ok: true, value: await evaluateInPage(page, command.expression, 'string', undefined, undefined) };
+    case 'domCuaScroll': {
+      const anchor = command.nodeId ? await pointFor(page, command.nodeId, undefined) : await page.evaluate(() => ({ x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight / 2) }));
+      await page.mouse.move(anchor.x, anchor.y);
+      await page.mouse.wheel(command.scrollX, command.scrollY);
+      return { ok: true };
+    }
     default:
       throw new PlaySpanError('capability_unsupported', `Command "${command.method}" is not a page command`);
   }
@@ -371,7 +440,8 @@ export function isReadOnlyCommand(command: Command): boolean {
     const action = command.action;
     if (action.name === 'locator')
       return ['allTextContents', 'count', 'getAttribute', 'innerText', 'isEnabled', 'isVisible', 'textContent', 'waitFor'].includes(action.operation);
-    return true;
+    // A page script and setting files act on the page.
+    return action.name !== 'evaluate' && action.name !== 'fileChooserSetFiles';
   }
-  return false;
+  return command.method === 'recordingStatus' || command.method === 'setAiCursor';
 }

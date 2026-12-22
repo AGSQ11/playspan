@@ -149,11 +149,11 @@ Font size of the action title in pixels. Defaults to `24`.
 
 ### option: Screencast.showActions.cursor
 * since: v1.61
-- `cursor` "ScreencastCursor" ?<"none"|"pointer">
+- `cursor` "ScreencastCursor" ?<"none"|"pointer"|"ai">
 
 Cursor decoration shown for pointer actions. `"pointer"` (the default) renders
 a mouse pointer that animates from the previous action point to the next one.
-`"none"` disables the cursor decoration.
+`"none"` disables the cursor decoration. `"ai"` renders a coloured pointer with an "AI" badge, for an agent whose actions a person watches.
 
 ### option: Screencast.showActions.style
 * since: v1.64

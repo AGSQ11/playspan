@@ -1396,7 +1396,7 @@ export class InjectedScript {
     highlight.setElementHighlights(highlights);
   }
 
-  setScreencastAnnotation(annotation: { point?: Point, box?: Rect, actionTitle?: string, duration?: number, position?: string, cursor?: 'none' | 'pointer', style?: { point?: string, highlight?: string, title?: string }, lastCursorPoint?: Point } | null) {
+  setScreencastAnnotation(annotation: { point?: Point, box?: Rect, actionTitle?: string, duration?: number, position?: string, cursor?: 'none' | 'pointer' | 'ai', style?: { point?: string, highlight?: string, title?: string }, lastCursorPoint?: Point } | null) {
     const highlight = this._ensureHighlight();
     highlight.hideScreencastDecorations();
     // The cursor outlives the annotation, it stays at the last action point.
@@ -1411,6 +1411,7 @@ export class InjectedScript {
     if (annotation.point) {
       if (annotation.cursor !== 'none') {
         // After navigation, animate from where the cursor was in the previous document.
+        highlight.setActionCursorVariant(annotation.cursor === 'ai' ? 'ai' : 'pointer');
         if (annotation.lastCursorPoint)
           highlight.restoreActionCursor(annotation.lastCursorPoint.x, annotation.lastCursorPoint.y);
         highlight.moveActionCursor(annotation.point.x, annotation.point.y, fadeDuration);

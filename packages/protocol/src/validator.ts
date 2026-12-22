@@ -203,7 +203,7 @@ scheme.AndroidDeviceLaunchBrowserParams = tObject({}, {
       duration: tFloat,
       position: tEnum(['top-left', 'top', 'top-right', 'bottom-left', 'bottom', 'bottom-right']),
       fontSize: tInt,
-      cursor: tEnum(['none', 'pointer']),
+      cursor: tEnum(['none', 'pointer', 'ai']),
       style: tObject({}, {
         point: tString,
         highlight: tString,
@@ -524,7 +524,7 @@ scheme.BrowserNewContextParams = tObject({}, {
       duration: tFloat,
       position: tEnum(['top-left', 'top', 'top-right', 'bottom-left', 'bottom', 'bottom-right']),
       fontSize: tInt,
-      cursor: tEnum(['none', 'pointer']),
+      cursor: tEnum(['none', 'pointer', 'ai']),
       style: tObject({}, {
         point: tString,
         highlight: tString,
@@ -607,7 +607,7 @@ scheme.BrowserNewContextForReuseParams = tObject({}, {
       duration: tFloat,
       position: tEnum(['top-left', 'top', 'top-right', 'bottom-left', 'bottom', 'bottom-right']),
       fontSize: tInt,
-      cursor: tEnum(['none', 'pointer']),
+      cursor: tEnum(['none', 'pointer', 'ai']),
       style: tObject({}, {
         point: tString,
         highlight: tString,
@@ -712,7 +712,7 @@ scheme.BrowserContextInitializer = tObject({
         duration: tFloat,
         position: tEnum(['top-left', 'top', 'top-right', 'bottom-left', 'bottom', 'bottom-right']),
         fontSize: tInt,
-        cursor: tEnum(['none', 'pointer']),
+        cursor: tEnum(['none', 'pointer', 'ai']),
         style: tObject({}, {
           point: tString,
           highlight: tString,
@@ -1141,7 +1141,7 @@ scheme.BrowserTypeLaunchPersistentContextParams = tObject({
       duration: tFloat,
       position: tEnum(['top-left', 'top', 'top-right', 'bottom-left', 'bottom', 'bottom-right']),
       fontSize: tInt,
-      cursor: tEnum(['none', 'pointer']),
+      cursor: tEnum(['none', 'pointer', 'ai']),
       style: tObject({}, {
         point: tString,
         highlight: tString,
@@ -1238,7 +1238,7 @@ scheme.ElectronLaunchParams = tObject({}, {
       duration: tFloat,
       position: tEnum(['top-left', 'top', 'top-right', 'bottom-left', 'bottom', 'bottom-right']),
       fontSize: tInt,
-      cursor: tEnum(['none', 'pointer']),
+      cursor: tEnum(['none', 'pointer', 'ai']),
       style: tObject({}, {
         point: tString,
         highlight: tString,
@@ -2816,7 +2816,7 @@ scheme.PageScreencastShowActionsParams = tObject({}, {
   duration: tFloat,
   position: tEnum(['top-left', 'top', 'top-right', 'bottom-left', 'bottom', 'bottom-right']),
   fontSize: tInt,
-  cursor: tEnum(['none', 'pointer']),
+  cursor: tEnum(['none', 'pointer', 'ai']),
   style: tObject({}, {
     point: tString,
     highlight: tString,

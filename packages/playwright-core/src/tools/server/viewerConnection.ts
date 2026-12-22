@@ -110,7 +110,9 @@ export class ViewerConnection implements SessionViewer {
       this.sendJSON({ type: 'error', error: { code: 'invalid_request', message: 'The viewer message is not valid', retryable: false } });
       return;
     }
-    if (message.type === 'ping') {
+    // A ping behind queued input is answered after that input ran, so a pong tells the viewer that everything it sent
+    // before has reached the page.
+    if (message.type === 'ping' && !this._queue.length && !this._draining) {
       this.sendJSON({ type: 'pong', ...(message.at !== undefined ? { at: message.at } : {}) });
       return;
     }
@@ -157,6 +159,8 @@ export class ViewerConnection implements SessionViewer {
             await this._session.humanTab(this.id, message.action, message.tabId);
           else if (message.type === 'files')
             await this._session.humanFiles(this.id, message.generation, message.tabId, message.uploadIds);
+          else if (message.type === 'ping')
+            this.sendJSON({ type: 'pong', ...(message.at !== undefined ? { at: message.at } : {}) });
         } catch (error) {
           // The error text of a refused input never contains the input itself.
           this.sendJSON({ type: 'input-rejected', error: toPlaySpanError(error).toProtocol() });

@@ -31,6 +31,7 @@ ShowActionsOptions:
       literals:
       - none
       - pointer
+      - ai
     style:
       type: object?
       properties:
