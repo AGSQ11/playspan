@@ -25,7 +25,9 @@ import { forgetPageRefs, privateInputAttribute, resolveSnapshotElement } from '.
 import { agentCommandRefusal, applyControlTransition, humanInputRefusal, initialControlState, windowTakeover } from './sessionControl';
 import { SessionEventLog } from './sessionEvents';
 import { StreamHub } from './streamHub';
-import { launchSessionContext } from './browserLauncher';
+import { chromiumToolbarHeight, launchSessionContext } from './browserLauncher';
+import { startPrivateDisplay } from './privateDisplay';
+import { WindowControl } from './windowControl';
 import { DispatchFence, installWindowInput } from './windowInput';
 import { Recordings } from './recording';
 import { rememberPointer, runInputList, validateInputList } from './inputSequence';
@@ -41,6 +43,7 @@ import type { StreamViewer } from './streamHub';
 import type { ControlChange } from './sessionControl';
 import type { WindowInput } from './windowInput';
 import type { CertificateException, SiteChallenge } from './browserSurfaces';
+import type { PrivateDisplay } from './privateDisplay';
 
 type Tab = { id: string, page: playwright.Page, dialog?: playwright.Dialog, challenge?: SiteChallenge, certificateException?: CertificateException, fileChooser?: playwright.FileChooser, fileChooserId?: string, used?: boolean, openedBy: 'agent' | 'person' | 'page' };
 type EventWaiter = { event: 'download' | 'filechooser' | 'popup', resolve: (value: { id: string, isMultiple?: boolean }) => void };
@@ -115,6 +118,9 @@ export class BrowserSession {
   private _clipboard = '';
   // HTTP credentials the agent gave for sites of this session (answers to `auth` dialogs).
   private _credentials = new SessionCredentials();
+  // The session's own display and the window-level control of it (option --private-displays).
+  private _display: PrivateDisplay | undefined;
+  private _window: WindowControl | undefined;
   readonly recordings: Recordings;
   readonly stream: StreamHub;
   readonly counters = { commands: 0, commandErrors: 0, humanInputs: 0 };
@@ -205,11 +211,14 @@ export class BrowserSession {
 
   private async _launch() {
     const userDataDir = this._init.profile.mode === 'persistent' ? this._init.profile.lease.userDataDir : path.join(this._init.sessionDir, 'user-data');
+    if (!this._config.headless && this._config.privateDisplays && process.platform === 'linux' && !this._display)
+      this._display = await startPrivateDisplay({ width: this._init.viewport.width, height: this._init.viewport.height + chromiumToolbarHeight, stateDir: path.join(this._init.sessionDir, 'display') });
     const context = await launchSessionContext(this._config, {
       engine: this.engine,
       userDataDir,
       downloadsPath: path.join(this._init.sessionDir, 'downloads'),
       viewport: this._init.viewport,
+      ...(this._display ? { display: { DISPLAY: this._display.display, XAUTHORITY: this._display.xauthority } } : {}),
     });
     await this._network.install(context);
     if (!this._config.headless)
@@ -625,6 +634,16 @@ export class BrowserSession {
       case 'clearPermissions':
         await this._context!.clearPermissions();
         return { partial: { ok: true } };
+      case 'windowScreenshot': {
+        const shot = await this._windowControl().screenshot();
+        return { partial: { ok: true, image: { base64: shot.base64, mimeType: 'image/png' } } };
+      }
+      case 'windowInput':
+        await this._windowControl().perform(command.events, signal);
+        return { partial: { ok: true } };
+      case 'browserShortcut':
+        await this._windowControl().shortcut(command.name, signal);
+        return { partial: { ok: true } };
       case 'clipboardRead':
         return { partial: { ok: true, value: this._clipboard } };
       case 'clipboardWrite':
@@ -776,6 +795,13 @@ export class BrowserSession {
     tab.challenge = undefined;
     await tab.page.goto(challenge.url, { timeout: 30_000, waitUntil: 'load' });
     return await readPageState(tab.page, this.engine);
+  }
+
+  private _windowControl(): WindowControl {
+    if (!this._display)
+      throw new PlaySpanError('capability_unsupported', 'Window-level control needs a session with its own private display (a headed Linux worker started with --private-displays)');
+    this._window ??= new WindowControl(this._display);
+    return this._window;
   }
 
   private _uploadPath(id: string): string {
@@ -1141,6 +1167,10 @@ export class BrowserSession {
     this._context = undefined;
     if (context)
       await closeWithTimeout(context);
+    this._window?.close();
+    this._window = undefined;
+    await this._display?.stop().catch(() => {});
+    this._display = undefined;
     for (const tab of this._tabs.values())
       forgetPageRefs(tab.page);
     this._tabs.clear();

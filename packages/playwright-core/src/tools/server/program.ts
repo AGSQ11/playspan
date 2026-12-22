@@ -51,6 +51,7 @@ export function decoratePlaySpanServerCommand(command: Command) {
       .option('--max-sessions <count>', 'maximum browser sessions on this worker. Default is 4.', intOption)
       .option('--headed', 'run browsers with a window (needs a display). Default is headless.')
       .option('--ready-json', 'print one JSON line {"event":"ready","url","serverId"} to standard output once the server listens, for a parent process that started it.')
+      .option('--private-displays', 'with --headed on Linux: give each session its own virtual display (needs Xvfb); enables window-level control.')
       .option('--focus-policy <policy>', 'agent: bring a tab to the front when the agent activates it (default); never: leave the window where the person put it.')
       .action(async options => {
         const handle = await startPlaySpanServer({
@@ -65,6 +66,7 @@ export function decoratePlaySpanServerCommand(command: Command) {
           ...(options.maxSessions !== undefined ? { limits: { maxSessions: options.maxSessions } } : {}),
           ...(options.headed ? { headless: false } : {}),
           ...(options.focusPolicy ? { focusPolicy: options.focusPolicy } : {}),
+          ...(options.privateDisplays ? { privateDisplays: true } : {}),
         });
         console.error(`PlaySpan server ${handle.serverId} listening on ${handle.url}`);
         if (options.readyJson)

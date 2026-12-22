@@ -447,5 +447,5 @@ export function isReadOnlyCommand(command: Command): boolean {
     return action.name !== 'evaluate' && action.name !== 'fileChooserSetFiles';
   }
   // The agent's clipboard is session state, not the page.
-  return ['recordingStatus', 'setAiCursor', 'clipboardRead', 'clipboardWrite', 'pdf'].includes(command.method);
+  return ['recordingStatus', 'setAiCursor', 'clipboardRead', 'clipboardWrite', 'pdf', 'windowScreenshot'].includes(command.method);
 }

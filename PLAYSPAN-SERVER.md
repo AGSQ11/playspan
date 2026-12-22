@@ -352,6 +352,22 @@ Beyond navigation, snapshots and input, the agent API covers what a person does 
   the page again; it accepts a `certificate` dialog by ignoring certificate errors for that tab while it stays on that
   host (Chromium; the exception ends before the tab opens another host). Dismissing leaves the page refused.
 
+### Window-level control
+
+A headed Linux worker started with `--private-displays` (or `PLAYSPAN_SERVER_PRIVATE_DISPLAYS=1`) gives each session
+its own virtual display (Xvfb), sized to the browser window. The window is then the whole display, so the server can
+read and drive it without touching another session or a person's screen; it talks the X11 protocol itself and needs
+no other program. Feature `window-control`.
+
+- `windowScreenshot` returns the whole window as PNG: the browser's toolbar, native `<select>` lists, permission and
+  sign-in prompts included.
+- `windowInput {events}` sends OS-level input to the window: the events of an input list without touch and file
+  drops, in window coordinates (the screenshot's).
+- `browserShortcut {name}` presses one of the browser's own shortcuts: `zoomIn`, `zoomOut`, `zoomReset`, `find`,
+  `back`, `forward`, `reload`.
+
+Without a private display these commands are refused with `capability_unsupported`.
+
 ### Input lists
 
 `input` takes events of these types, all sent as real browser input:
@@ -501,7 +517,9 @@ Removal: `systemctl disable --now playspan-server`, remove the unit and `/etc/pl
 - PDF and certificate exceptions need a Chromium session. A certificate exception lasts while the tab stays on that
   host; an open connection to it may still be reused afterwards.
 - Native `<select>` lists and browser permission prompts are not shown to viewers; the agent selects options with
-  `select`/`selectOption` and grants permissions with `grantPermissions`.
+  `select`/`selectOption`, grants permissions with `grantPermissions`, or, on a private display, sees and answers
+  them with `windowScreenshot` and `windowInput`.
+- Window-level control needs Linux, a headed worker and `--private-displays`; window input shows no AI cursor.
 - A server restart ends all live sessions; only persistent profiles survive.
 - Incremental snapshots (above) belong to the MCP tools; the server protocol returns full observations.
 - Firefox and WebKit were not run on the reference host.
