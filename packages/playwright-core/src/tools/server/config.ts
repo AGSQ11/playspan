@@ -37,6 +37,9 @@ export type PlaySpanServerConfig = {
   focusPolicy: 'agent' | 'never';
   // The OS sandbox of Chromium stays on unless the administrator turns it off explicitly.
   chromiumSandbox: boolean;
+  // Each headed session gets its own virtual display (Linux, Xvfb): window-level control becomes possible, and no
+  // window shares a screen with another session or a person.
+  privateDisplays: boolean;
   limits: {
     maxSessions: number;
     maxSessionsPerSubject: number;
@@ -114,6 +117,7 @@ export function resolveServerConfig(options: PlaySpanServerOptions = {}, env: No
     headless: options.headless ?? env.PLAYSPAN_SERVER_HEADED !== '1',
     focusPolicy: options.focusPolicy ?? (env.PLAYSPAN_SERVER_FOCUS_POLICY as PlaySpanServerConfig['focusPolicy'] | undefined) ?? 'agent',
     chromiumSandbox: options.chromiumSandbox ?? env.PLAYSPAN_SERVER_CHROMIUM_SANDBOX !== '0',
+    privateDisplays: options.privateDisplays ?? env.PLAYSPAN_SERVER_PRIVATE_DISPLAYS === '1',
     limits: {
       maxSessions: options.limits?.maxSessions ?? intFromEnv(env, 'PLAYSPAN_SERVER_MAX_SESSIONS') ?? 4,
       maxSessionsPerSubject: options.limits?.maxSessionsPerSubject ?? intFromEnv(env, 'PLAYSPAN_SERVER_MAX_SESSIONS_PER_SUBJECT') ?? 3,
