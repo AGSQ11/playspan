@@ -28,6 +28,8 @@ import { StreamHub } from './streamHub';
 import { launchSessionContext } from './browserLauncher';
 import { DispatchFence, installWindowInput } from './windowInput';
 import { Recordings } from './recording';
+import { rememberPointer, runInputList, validateInputList } from './inputSequence';
+import { maxInputDurationMs } from './protocol';
 
 import type * as playwright from '../../..';
 import type { PlaySpanServerConfig } from './config';
@@ -107,6 +109,8 @@ export class BrowserSession {
   private _pendingOpener: 'agent' | 'person' | undefined;
   private _eventWaiters = new Map<string, EventWaiter[]>();
   private _aiCursor: boolean;
+  // The agent's own clipboard (copy, cut and paste in input lists, clipboardRead and clipboardWrite).
+  private _clipboard = '';
   readonly recordings: Recordings;
   readonly stream: StreamHub;
   readonly counters = { commands: 0, commandErrors: 0, humanInputs: 0 };
@@ -149,11 +153,21 @@ export class BrowserSession {
   private async _applyAiCursor(page: playwright.Page, visible = true) {
     if (page.isClosed())
       return;
-    const show = visible && this._aiCursor && this._control.controller === 'agent' && !this._control.private;
+    const show = visible && this._showsAiCursor();
     if (show)
       await page.screencast.showActions({ cursor: 'ai', duration: Math.round(150 / actionCursorMoveRatio), style: { title: 'display: none' } }).catch(() => {});
     else
       await page.screencast.hideActions().catch(() => {});
+  }
+
+  private _showsAiCursor(): boolean {
+    return this._aiCursor && this._control.controller === 'agent' && !this._control.private;
+  }
+
+  // An input list sets the travel per event, so keys and buttons do not wait for a cursor animation.
+  private async _setCursorTravel(page: playwright.Page, ms: number) {
+    if (!page.isClosed() && this._showsAiCursor())
+      await page.screencast.showActions({ cursor: 'ai', duration: Math.round(ms), style: { title: 'display: none' } }).catch(() => {});
   }
 
   private _applyAiCursorAll() {
@@ -539,7 +553,7 @@ export class BrowserSession {
     this.counters.commands++;
     const releaseFence = mutating ? this._dispatchFence.begin() : undefined;
     try {
-      const run = this._run(request.command);
+      const run = this._run(request.command, controller.signal, deadlineMs);
       // The fence stays open until the page work itself settles, also when the command was aborted earlier.
       if (releaseFence)
         run.then(releaseFence, releaseFence);
@@ -572,8 +586,30 @@ export class BrowserSession {
     return true;
   }
 
-  private async _run(command: Command): Promise<{ partial: Partial<CommandResult> & { ok: boolean }, tabId?: string }> {
+  private async _run(command: Command, signal: AbortSignal, deadlineMs: number): Promise<{ partial: Partial<CommandResult> & { ok: boolean }, tabId?: string }> {
     switch (command.method) {
+      case 'input': {
+        const tab = this._tab(command.tabId);
+        // A second is kept for the result and the release of held keys after the last event.
+        validateInputList(command.events, this.engine, Math.min(maxInputDurationMs, deadlineMs - 1_000));
+        try {
+          await runInputList(tab.page, command.events, {
+            engine: this.engine,
+            clipboard: { read: () => this._clipboard, write: text => { this._clipboard = text; } },
+            upload: id => this._upload(id),
+            setCursorTravel: async ms => await this._setCursorTravel(tab.page, ms),
+            signal,
+          });
+        } finally {
+          await this._applyAiCursor(tab.page);
+        }
+        return { partial: { ok: true }, tabId: tab.id };
+      }
+      case 'clipboardRead':
+        return { partial: { ok: true, value: this._clipboard } };
+      case 'clipboardWrite':
+        this._clipboard = command.text;
+        return { partial: { ok: true } };
       case 'list':
         return { partial: { ok: true, tabs: await this._tabSummaries() } };
       case 'newTab': {
@@ -681,10 +717,14 @@ export class BrowserSession {
   }
 
   private _uploadPath(id: string): string {
+    return this._upload(id).path;
+  }
+
+  private _upload(id: string): Upload {
     const upload = this._uploads.get(id);
     if (!upload)
       throw new PlaySpanError('not_found', `Upload "${id}" does not exist in this session`);
-    return upload.path;
+    return upload;
   }
 
   private _notifyFileChooserDone(tabId: string) {
@@ -815,6 +855,7 @@ export class BrowserSession {
     }
     switch (input.kind) {
       case 'mouse':
+        rememberPointer(page, input.x, input.y);
         if (input.action === 'move')
           await page.mouse.move(input.x, input.y);
         else if (input.action === 'down')

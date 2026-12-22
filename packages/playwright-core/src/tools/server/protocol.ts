@@ -343,6 +343,35 @@ export const playwrightActionSchema = z.discriminatedUnion('name', [
   }).strict(),
 ]);
 
+// One low-level input event of an input list. Pointer, key and touch events are real browser input; a list runs in order
+// as one agent command, and keys or buttons still held at its end are released.
+const inputDurationSchema = z.number().int().nonnegative().max(30_000);
+const inputKeySchema = z.string().min(1).max(100);
+const inputTextSchema = z.string().max(100_000);
+const clickCountSchema = z.number().int().min(1).max(3);
+const inputStepsSchema = z.number().int().min(1).max(200);
+export const inputEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('mouseMove'), x: z.number(), y: z.number(), steps: inputStepsSchema.optional(), durationMs: inputDurationSchema.optional() }).strict(),
+  z.object({ type: z.literal('mouseDown'), button: mouseButtonSchema.optional(), clickCount: clickCountSchema.optional() }).strict(),
+  z.object({ type: z.literal('mouseUp'), button: mouseButtonSchema.optional(), clickCount: clickCountSchema.optional() }).strict(),
+  z.object({ type: z.literal('click'), x: z.number(), y: z.number(), button: mouseButtonSchema.optional(), clickCount: clickCountSchema.optional(), delayMs: inputDurationSchema.optional() }).strict(),
+  z.object({ type: z.literal('wheel'), deltaX: z.number().optional(), deltaY: z.number() }).strict(),
+  z.object({ type: z.literal('keyDown'), key: inputKeySchema }).strict(),
+  z.object({ type: z.literal('keyUp'), key: inputKeySchema }).strict(),
+  z.object({ type: z.literal('press'), key: inputKeySchema, delayMs: inputDurationSchema.optional() }).strict(),
+  z.object({ type: z.literal('type'), text: inputTextSchema, delayMs: z.number().int().nonnegative().max(1_000).optional() }).strict(),
+  z.object({ type: z.literal('insertText'), text: inputTextSchema }).strict(),
+  z.object({ type: z.literal('tap'), x: z.number(), y: z.number() }).strict(),
+  z.object({ type: z.literal('longPress'), x: z.number(), y: z.number(), durationMs: inputDurationSchema.optional() }).strict(),
+  z.object({ type: z.literal('swipe'), from: pointSchema, to: pointSchema, steps: inputStepsSchema.optional(), durationMs: inputDurationSchema.optional() }).strict(),
+  z.object({ type: z.literal('pinch'), x: z.number(), y: z.number(), scale: z.number().min(0.1).max(10), steps: inputStepsSchema.optional(), durationMs: inputDurationSchema.optional() }).strict(),
+  z.object({ type: z.literal('wait'), durationMs: inputDurationSchema }).strict(),
+  z.object({ type: z.literal('dropFiles'), x: z.number(), y: z.number(), uploadIds: z.array(idSchema).min(1).max(20) }).strict(),
+]);
+export type InputEvent = z.infer<typeof inputEventSchema>;
+export const maxInputEvents = 500;
+export const maxInputDurationMs = 60_000;
+
 export const commandSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('navigate'), url: z.string().min(1), tabId: tabIdSchema }).strict(),
   z.object({ method: z.literal('back'), tabId: tabIdSchema }).strict(),
@@ -416,6 +445,11 @@ export const commandSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('recordingStatus'), recordingId: z.string().min(1) }).strict(),
   z.object({ method: z.literal('recordingCancel'), recordingId: z.string().min(1) }).strict(),
   z.object({ method: z.literal('setAiCursor'), visible: z.boolean() }).strict(),
+  // Runs an input list as a person gives input; see inputEventSchema.
+  z.object({ method: z.literal('input'), events: z.array(inputEventSchema).min(1).max(maxInputEvents), tabId: tabIdSchema }).strict(),
+  // The agent's own clipboard in this session; the system clipboard is never read or written.
+  z.object({ method: z.literal('clipboardRead') }).strict(),
+  z.object({ method: z.literal('clipboardWrite'), text: z.string().max(1_000_000) }).strict(),
 ]);
 export type Command = z.infer<typeof commandSchema>;
 export type CommandMethod = Command['method'];

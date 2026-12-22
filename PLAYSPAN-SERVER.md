@@ -338,6 +338,44 @@ Beyond navigation, snapshots and input, the agent API covers what a person does 
   `GET /v1/sessions/:id/recordings/:recordingId`. One recording per session. A takeover or private sign-in discards a
   running recording, because its frames would show what the person does.
 - **`domCuaScroll`:** scrolls from a snapshot ref's centre or from the viewport centre.
+- **Input lists:** `input {events}` runs up to 500 low-level events in order, as a person gives input (see below).
+- **Agent clipboard:** `clipboardRead` and `clipboardWrite {text}` use the session's own clipboard (see below).
+
+### Input lists
+
+`input` takes events of these types, all sent as real browser input:
+
+| Event         | Fields                                                  | What the page receives                                 |
+| ------------- | ------------------------------------------------------- | ------------------------------------------------------ |
+| `mouseMove`   | `x`, `y`, `steps?`, `durationMs?`                       | pointer moves spread over the duration                 |
+| `mouseDown`   | `button?`, `clickCount?`                                | a button press at the pointer, held until `mouseUp`    |
+| `mouseUp`     | `button?`, `clickCount?`                                | the release                                            |
+| `click`       | `x`, `y`, `button?`, `clickCount?`, `delayMs?`          | a move and a click (double with `clickCount: 2`)       |
+| `wheel`       | `deltaX?`, `deltaY`                                     | a wheel turn at the pointer                            |
+| `keyDown`     | `key`                                                   | a key press held until `keyUp` (modifiers change later events) |
+| `keyUp`       | `key`                                                   | the release                                            |
+| `press`       | `key` (a key or combination such as `Control+A`), `delayMs?` | key down and up                                   |
+| `type`        | `text`, `delayMs?`                                      | one key press per character                            |
+| `insertText`  | `text`                                                  | text as an input method inserts it                     |
+| `tap`, `longPress` | `x`, `y`, `durationMs?`                            | touch (Chromium sessions)                              |
+| `swipe`       | `from`, `to`, `steps?`, `durationMs?`                   | a one-finger touch move (Chromium sessions)            |
+| `pinch`       | `x`, `y`, `scale`, `steps?`, `durationMs?`              | a two-finger touch move (Chromium sessions)            |
+| `wait`        | `durationMs`                                            | nothing                                                |
+| `dropFiles`   | `x`, `y`, `uploadIds`                                   | a drop of the session's uploads, as dragged in from outside |
+
+HTML5 drag and drop works with `mouseDown`, moves and `mouseUp`. The list is refused before any event runs when it is
+invalid, uses touch on Firefox or would take longer than 60 s or the command deadline; a failing event is named by its
+index (`Input event 3 (mouseUp) failed: …`). Keys and buttons still held at the end, or after a failure, are released.
+The AI cursor follows the pointer events; key and button events do not wait for it. On Firefox, a file drop is a drop
+event the page creates for itself (`isTrusted` false), because Firefox has no input path for it.
+
+### Agent clipboard
+
+The session keeps the agent's own clipboard; the server never reads or writes the system clipboard. In an input list,
+Control or Meta with C or X copies or cuts the page's selection (the page's `copy` or `cut` handler may change what is
+copied; a password field never copies), and Control or Meta with V pastes (the page's `paste` handler gets the text;
+otherwise the text is inserted into the focused field). `clipboardRead` returns the text, cleaned of text typed
+privately; `clipboardWrite` sets it. Both are allowed in observe-only sessions because they do not touch the page.
 
 ### AI cursor
 
@@ -447,7 +485,8 @@ Removal: `systemctl disable --now playspan-server`, remove the unit and `/etc/pl
 - Page-level streaming shows the page only (also when headed; the person at the window sees the real browser): no browser chrome, no OS dialogs (file pickers, print, HTTP authentication,
   permission prompts), no extension pop-ups. JavaScript dialogs, file inputs (through uploads) and downloads are covered.
 - Clipboard: the viewer can paste text the person chose; copying from the remote page to the person's clipboard is not
-  offered.
+  offered. The agent's clipboard is separate from both.
+- Touch input in an agent's input list needs a Chromium session; touch gestures show no AI cursor.
 - A server restart ends all live sessions; only persistent profiles survive.
 - Incremental snapshots (above) belong to the MCP tools; the server protocol returns full observations.
 - Firefox and WebKit were not run on the reference host.

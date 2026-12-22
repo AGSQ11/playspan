@@ -110,7 +110,7 @@ export function serverInfo(context: ApiContext): ServerInfo {
     protocol: { name: protocolName, current: protocolVersion, supported: supportedProtocolVersions },
     server: { id: context.serverId, name: context.config.serverName, version: context.version, ...(context.config.location ? { location: context.config.location } : {}), startedAt: context.startedAt },
     engines,
-    features: ['sessions', 'commands', 'control', 'private-mode', 'viewer', 'events', 'profiles', 'profile-site-clear', 'uploads', 'downloads', 'diagnostics', 'network-policy', 'evaluate', 'agent-files', 'recording', 'ai-cursor', 'tab-origin', ...(context.config.headless ? [] : ['window'])],
+    features: ['sessions', 'commands', 'control', 'private-mode', 'viewer', 'events', 'profiles', 'profile-site-clear', 'uploads', 'downloads', 'diagnostics', 'network-policy', 'evaluate', 'agent-files', 'recording', 'ai-cursor', 'tab-origin', 'input', 'clipboard', ...(context.config.headless ? [] : ['window'])],
     limits: {
       maxSessions: context.config.limits.maxSessions,
       maxSessionsPerSubject: context.config.limits.maxSessionsPerSubject,
