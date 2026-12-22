@@ -173,3 +173,20 @@ test('cancels an agent command that runs when a person takes control', async ({ 
   expect(result.body.error.code).toBe('stale_control');
   expect(result.body.error.sideEffect).toBe('uncertain');
 });
+
+test('answers a ping only after the input sent before it reached the page', async ({ playspan, server }) => {
+  server.setContent('/type', '<input id=field aria-label=Field autofocus>', 'text/html');
+  const session = await playspan.createSession();
+  await playspan.command(session, { method: 'navigate', url: server.PREFIX + '/type' });
+  const viewer = await playspan.viewer(session.id);
+  const take = await playspan.call('POST', `/v1/sessions/${session.id}/control`, { action: 'take', expectedGeneration: session.control.generation, viewerId: viewer.id });
+  for (const text of ['one ', 'two ', 'three'])
+    viewer.send({ type: 'input', generation: take.body.generation, input: { kind: 'text', text } });
+  viewer.send({ type: 'ping' });
+  await viewer.waitForMessage(message => message.type === 'pong');
+  const returned = await playspan.call('POST', `/v1/sessions/${session.id}/control`, { action: 'return', expectedGeneration: take.body.generation });
+  const value = await playspan.command({ ...session, control: returned.body }, { method: 'playwright', action: { name: 'locator', selector: '#field', operation: 'getAttribute', attribute: 'value' } });
+  const read = await playspan.command({ ...session, control: returned.body }, { method: 'playwright', action: { name: 'evaluate', expression: 'document.querySelector("#field").value', expressionKind: 'string' } });
+  expect(value.status).toBe(200);
+  expect(read.body.value).toBe('one two three');
+});
