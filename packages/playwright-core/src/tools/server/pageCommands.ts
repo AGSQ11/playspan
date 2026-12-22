@@ -21,6 +21,7 @@
 // field values.
 
 import { PlaySpanError } from './errors';
+import { rememberPointer } from './inputSequence';
 import { capturePageSnapshot, redactText, resolveSnapshotElement, resolveSnapshotPoint, sensitiveFieldSelector, sensitiveValues } from './pageSnapshot';
 
 import type * as playwright from '../../..';
@@ -340,6 +341,7 @@ export async function executePageCommand(page: playwright.Page, command: Command
     case 'click': {
       const point = await pointFor(page, command.ref, command.x !== undefined && command.y !== undefined ? { x: command.x, y: command.y } : undefined);
       await withModifiers(page, command.modifiers, () => page.mouse.click(point.x, point.y, { button: command.button, clickCount: command.doubleClick ? 2 : 1 }));
+      rememberPointer(page, point.x, point.y);
       return { ok: true };
     }
     case 'fill':
@@ -373,6 +375,7 @@ export async function executePageCommand(page: playwright.Page, command: Command
     case 'hover': {
       const point = await pointFor(page, command.ref, command.x !== undefined && command.y !== undefined ? { x: command.x, y: command.y } : undefined);
       await withModifiers(page, command.modifiers, () => page.mouse.move(point.x, point.y));
+      rememberPointer(page, point.x, point.y);
       return { ok: true };
     }
     case 'select':
@@ -443,5 +446,6 @@ export function isReadOnlyCommand(command: Command): boolean {
     // A page script and setting files act on the page.
     return action.name !== 'evaluate' && action.name !== 'fileChooserSetFiles';
   }
-  return command.method === 'recordingStatus' || command.method === 'setAiCursor';
+  // The agent's clipboard is session state, not the page.
+  return ['recordingStatus', 'setAiCursor', 'clipboardRead', 'clipboardWrite'].includes(command.method);
 }

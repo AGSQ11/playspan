@@ -39,11 +39,11 @@ export type RecordingHost = {
 
 const defaultViewport = { width: 1280, height: 720 };
 
-function abortError(signal: AbortSignal): Error {
+export function abortError(signal: AbortSignal): Error {
   return signal.reason instanceof Error ? signal.reason : new Error('The recording was cancelled');
 }
 
-async function sleep(ms: number, signal: AbortSignal) {
+export async function sleep(ms: number, signal: AbortSignal) {
   if (ms <= 0)
     return;
   await new Promise<void>((resolve, reject) => {
