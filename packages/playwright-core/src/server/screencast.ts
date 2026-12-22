@@ -40,7 +40,7 @@ type ActionOptions = {
   duration?: number,
   position?: AnnotatePosition,
   fontSize?: number,
-  cursor?: 'none' | 'pointer',
+  cursor?: 'none' | 'pointer' | 'ai',
   style?: { point?: string, highlight?: string, title?: string },
 };
 

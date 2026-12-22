@@ -425,7 +425,7 @@ export type AndroidDeviceLaunchBrowserParams = {
       duration?: number,
       position?: 'top-left' | 'top' | 'top-right' | 'bottom-left' | 'bottom' | 'bottom-right',
       fontSize?: number,
-      cursor?: 'none' | 'pointer',
+      cursor?: 'none' | 'pointer' | 'ai',
       style?: {
         point?: string,
         highlight?: string,
@@ -499,7 +499,7 @@ export type AndroidDeviceLaunchBrowserOptions = {
       duration?: number,
       position?: 'top-left' | 'top' | 'top-right' | 'bottom-left' | 'bottom' | 'bottom-right',
       fontSize?: number,
-      cursor?: 'none' | 'pointer',
+      cursor?: 'none' | 'pointer' | 'ai',
       style?: {
         point?: string,
         highlight?: string,
@@ -930,7 +930,7 @@ export type BrowserNewContextParams = {
       duration?: number,
       position?: 'top-left' | 'top' | 'top-right' | 'bottom-left' | 'bottom' | 'bottom-right',
       fontSize?: number,
-      cursor?: 'none' | 'pointer',
+      cursor?: 'none' | 'pointer' | 'ai',
       style?: {
         point?: string,
         highlight?: string,
@@ -1007,7 +1007,7 @@ export type BrowserNewContextOptions = {
       duration?: number,
       position?: 'top-left' | 'top' | 'top-right' | 'bottom-left' | 'bottom' | 'bottom-right',
       fontSize?: number,
-      cursor?: 'none' | 'pointer',
+      cursor?: 'none' | 'pointer' | 'ai',
       style?: {
         point?: string,
         highlight?: string,
@@ -1087,7 +1087,7 @@ export type BrowserNewContextForReuseParams = {
       duration?: number,
       position?: 'top-left' | 'top' | 'top-right' | 'bottom-left' | 'bottom' | 'bottom-right',
       fontSize?: number,
-      cursor?: 'none' | 'pointer',
+      cursor?: 'none' | 'pointer' | 'ai',
       style?: {
         point?: string,
         highlight?: string,
@@ -1164,7 +1164,7 @@ export type BrowserNewContextForReuseOptions = {
       duration?: number,
       position?: 'top-left' | 'top' | 'top-right' | 'bottom-left' | 'bottom' | 'bottom-right',
       fontSize?: number,
-      cursor?: 'none' | 'pointer',
+      cursor?: 'none' | 'pointer' | 'ai',
       style?: {
         point?: string,
         highlight?: string,
@@ -1283,7 +1283,7 @@ export type BrowserContextInitializer = {
         duration?: number,
         position?: 'top-left' | 'top' | 'top-right' | 'bottom-left' | 'bottom' | 'bottom-right',
         fontSize?: number,
-        cursor?: 'none' | 'pointer',
+        cursor?: 'none' | 'pointer' | 'ai',
         style?: {
           point?: string,
           highlight?: string,
@@ -1946,7 +1946,7 @@ export type BrowserTypeLaunchPersistentContextParams = {
       duration?: number,
       position?: 'top-left' | 'top' | 'top-right' | 'bottom-left' | 'bottom' | 'bottom-right',
       fontSize?: number,
-      cursor?: 'none' | 'pointer',
+      cursor?: 'none' | 'pointer' | 'ai',
       style?: {
         point?: string,
         highlight?: string,
@@ -2036,7 +2036,7 @@ export type BrowserTypeLaunchPersistentContextOptions = {
       duration?: number,
       position?: 'top-left' | 'top' | 'top-right' | 'bottom-left' | 'bottom' | 'bottom-right',
       fontSize?: number,
-      cursor?: 'none' | 'pointer',
+      cursor?: 'none' | 'pointer' | 'ai',
       style?: {
         point?: string,
         highlight?: string,
@@ -2142,7 +2142,7 @@ export type ElectronLaunchParams = {
       duration?: number,
       position?: 'top-left' | 'top' | 'top-right' | 'bottom-left' | 'bottom' | 'bottom-right',
       fontSize?: number,
-      cursor?: 'none' | 'pointer',
+      cursor?: 'none' | 'pointer' | 'ai',
       style?: {
         point?: string,
         highlight?: string,
@@ -2188,7 +2188,7 @@ export type ElectronLaunchOptions = {
       duration?: number,
       position?: 'top-left' | 'top' | 'top-right' | 'bottom-left' | 'bottom' | 'bottom-right',
       fontSize?: number,
-      cursor?: 'none' | 'pointer',
+      cursor?: 'none' | 'pointer' | 'ai',
       style?: {
         point?: string,
         highlight?: string,
@@ -4615,7 +4615,7 @@ export type PageScreencastShowActionsParams = {
   duration?: number,
   position?: 'top-left' | 'top' | 'top-right' | 'bottom-left' | 'bottom' | 'bottom-right',
   fontSize?: number,
-  cursor?: 'none' | 'pointer',
+  cursor?: 'none' | 'pointer' | 'ai',
   style?: {
     point?: string,
     highlight?: string,
@@ -4626,7 +4626,7 @@ export type PageScreencastShowActionsOptions = {
   duration?: number,
   position?: 'top-left' | 'top' | 'top-right' | 'bottom-left' | 'bottom' | 'bottom-right',
   fontSize?: number,
-  cursor?: 'none' | 'pointer',
+  cursor?: 'none' | 'pointer' | 'ai',
   style?: {
     point?: string,
     highlight?: string,

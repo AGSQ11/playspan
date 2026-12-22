@@ -926,7 +926,7 @@ When set to `minimal`, only record information necessary for routing from HAR. T
     - `duration` ?<[float]> How long each annotation is displayed in milliseconds. Defaults to `500`.
     - `position` "AnnotatePosition" ?<"top-left"|"top"|"top-right"|"bottom-left"|"bottom"|"bottom-right"> Position of the action title overlay. Defaults to `"top-right"`.
     - `fontSize` ?<[int]> Font size of the action title in pixels. Defaults to `24`. Deprecated, use `style.title` instead.
-    - `cursor` "ScreencastCursor" ?<"none"|"pointer"> Cursor decoration shown for pointer actions. `"pointer"` (the default) renders a mouse pointer that animates from the previous action point to the next one. `"none"` disables the cursor decoration.
+    - `cursor` "ScreencastCursor" ?<"none"|"pointer"|"ai"> Cursor decoration shown for pointer actions. `"pointer"` (the default) renders a mouse pointer that animates from the previous action point to the next one. `"none"` disables the cursor decoration. `"ai"` renders a coloured pointer with an "AI" badge, for an agent whose actions a person watches.
     - `style` ?<[Object]> Styles of the action decorations.
       - `point` ?<[string]> CSS declarations for the zero-sized marker centered on the action point. Not shown when omitted.
       - `highlight` ?<[string]> CSS declarations for the box that covers the target element. Not shown when omitted.

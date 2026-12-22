@@ -260,14 +260,29 @@ export class Highlight {
     this._actionCursorElement.style.visibility = 'hidden';
   }
 
-  private _createCursorSvg(document: Document): SVGSVGElement {
+  // "ai": a coloured pointer with a badge, so a person can tell the agent's pointer from their own.
+  setActionCursorVariant(variant: 'pointer' | 'ai') {
+    if (this._actionCursorElement.getAttribute('variant') === variant)
+      return;
+    this._actionCursorElement.setAttribute('variant', variant);
+    this._actionCursorElement.textContent = '';
+    const document = this._injectedScript.document;
+    this._actionCursorElement.appendChild(this._createCursorSvg(document, variant === 'ai' ? '#7c3aed' : 'black'));
+    if (variant === 'ai') {
+      const badge = document.createElement('x-pw-action-cursor-badge');
+      badge.textContent = 'AI';
+      this._actionCursorElement.appendChild(badge);
+    }
+  }
+
+  private _createCursorSvg(document: Document, fill = 'black'): SVGSVGElement {
     const svgNs = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(svgNs, 'svg');
     // macOS-style arrow with the tip at the origin, the border is drawn outside of the fill.
     svg.setAttribute('viewBox', '0 0 12 18');
     const path = document.createElementNS(svgNs, 'path');
     path.setAttribute('d', 'M0 0 L0 15.8 L3.9 12.4 L6.6 18.6 L8.9 17.6 L6.2 11.4 L11.2 11.4 Z');
-    path.setAttribute('fill', 'black');
+    path.setAttribute('fill', fill);
     path.setAttribute('stroke', 'white');
     path.setAttribute('stroke-width', '1.6');
     path.setAttribute('stroke-linejoin', 'round');
