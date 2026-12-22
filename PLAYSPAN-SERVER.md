@@ -18,13 +18,14 @@ rest of PlaySpan. It is not the Playwright `run-server` and it is not the dashbo
 7. [Network policy](#network-policy)
 8. [Install and run](#install-and-run)
 9. [Configuration reference](#configuration-reference)
-10. [Headed browsers and embedding](#headed-browsers-and-embedding)
-11. [Several workers](#several-workers)
-12. [Browser engines](#browser-engines)
-13. [Measurements](#measurements)
-14. [Troubleshooting](#troubleshooting)
-15. [Upgrade, rollback and removal](#upgrade-rollback-and-removal)
-16. [Known limits](#known-limits)
+10. [Agent capabilities](#agent-capabilities)
+11. [Headed browsers and embedding](#headed-browsers-and-embedding)
+12. [Several workers](#several-workers)
+13. [Browser engines](#browser-engines)
+14. [Measurements](#measurements)
+15. [Troubleshooting](#troubleshooting)
+16. [Upgrade, rollback and removal](#upgrade-rollback-and-removal)
+17. [Known limits](#known-limits)
 
 ## Architecture
 
@@ -315,6 +316,39 @@ Tokens: `playspan-server token create --id <client> [--admin]` prints a new toke
 `token revoke --id <client>` removes it. An admin client sees every owner's sessions and diagnostics. Resource limits of
 the whole worker (memory, CPU, processes) are systemd's `MemoryMax=`, `CPUQuota=`, `TasksMax=` in the unit.
 
+## Agent capabilities
+
+Beyond navigation, snapshots and input, the agent API covers what a person does with a browser:
+
+- **Page scripts:** `evaluate` (an expression), `playwright` action `evaluate` (an expression or a function with an
+  argument) and locator operation `evaluate` (a function of the element). The source runs inside the page, never in the
+  worker. Scripts are refused during private sign-in like every agent command, and their results are cleaned of
+  sensitive field values and of text typed privately. A client that wants a person to approve scripts decides that
+  before it sends them (CodeSpan's "Page scripts" setting).
+- **Downloads:** `playwright` action `waitForEvent` with `event: download` returns `{id}` of the tab's next download;
+  `GET /v1/sessions/:id/downloads/:downloadId` serves the bytes once it completed. Locator operation `downloadMedia`
+  saves an element's image, video, audio or link target as a download, fetched with the browser's cookies, without
+  navigating the page and under the network policy.
+- **File choosers:** `waitForEvent` with `event: filechooser` returns `{id, isMultiple}` (an unanswered chooser at
+  once); `fileChooserSetFiles` answers it with uploads of the session. Viewers get `file-chooser-done`.
+- **Tabs:** every tab reports `openedBy` (`agent`, `person` in the window or a viewer, `page` for a popup). `claimTab`
+  hands a person's tab to the agent.
+- **Recordings:** `recordingStart` records the tab to WebM (the browser's bundled ffmpeg) while the restricted action
+  list runs as agent input; `recordingStatus`, `recordingCancel`; the file is at
+  `GET /v1/sessions/:id/recordings/:recordingId`. One recording per session. A takeover or private sign-in discards a
+  running recording, because its frames would show what the person does.
+- **`domCuaScroll`:** scrolls from a snapshot ref's centre or from the viewport centre.
+
+### AI cursor
+
+While the agent has control, its pointer is drawn in the page as a purple arrow with an "AI" badge: in the real
+window, in the viewers' frames and in recordings. It travels to each action point (about 150 ms), so people can follow
+what the agent does. It is drawn in Playwright's action overlay (a closed shadow root), so page scripts and snapshots
+do not see it, and the agent's own screenshots leave it out. It is hidden while a person has control or signs in
+privately, so a person's input is never drawn as the agent's. `createSession` option `aiCursor: false` or the command
+`setAiCursor {visible}` turns it off. Under the hood this is the new `"ai"` value of `Screencast.showActions`'s
+`cursor` option.
+
 ## Headed browsers and embedding
 
 With `--headed` every session has a real browser window. On Linux the server needs `DISPLAY` or `WAYLAND_DISPLAY`;
@@ -409,6 +443,7 @@ Removal: `systemctl disable --now playspan-server`, remove the unit and `/etc/pl
 
 ## Known limits
 
+- Agent recordings follow the session's live view: one at a time, of the active tab.
 - Page-level streaming shows the page only (also when headed; the person at the window sees the real browser): no browser chrome, no OS dialogs (file pickers, print, HTTP authentication,
   permission prompts), no extension pop-ups. JavaScript dialogs, file inputs (through uploads) and downloads are covered.
 - Clipboard: the viewer can paste text the person chose; copying from the remote page to the person's clipboard is not
