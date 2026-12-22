@@ -318,7 +318,8 @@ export const playwrightActionSchema = z.discriminatedUnion('name', [
   z.object({ name: z.literal('evaluate'), expression: z.string().min(1).max(100_000), expressionKind: expressionKindSchema, arg: z.unknown().optional(), timeoutMs: timeoutSchema }).strict(),
   // Waits for the next download or file chooser of the tab; an unanswered file chooser is returned at once.
   // The value is {id} for a download and {id, isMultiple} for a file chooser.
-  z.object({ name: z.literal('waitForEvent'), event: z.enum(['download', 'filechooser']), timeoutMs: z.number().int().positive().max(120_000).optional() }).strict(),
+  // download: {id}; filechooser: {id, isMultiple}; popup: {tabId} of the tab the page opened.
+  z.object({ name: z.literal('waitForEvent'), event: z.enum(['download', 'filechooser', 'popup']), timeoutMs: z.number().int().positive().max(120_000).optional() }).strict(),
   // Answers a file chooser with files uploaded to this session.
   z.object({ name: z.literal('fileChooserSetFiles'), fileChooserId: z.string().min(1), uploadIds: z.array(idSchema).min(1).max(20), timeoutMs: timeoutSchema }).strict(),
   z.object({
@@ -342,6 +343,69 @@ export const playwrightActionSchema = z.discriminatedUnion('name', [
     timeoutMs: timeoutSchema,
   }).strict(),
 ]);
+
+// One low-level input event of an input list. Pointer, key and touch events are real browser input; a list runs in order
+// as one agent command, and keys or buttons still held at its end are released.
+const inputDurationSchema = z.number().int().nonnegative().max(30_000);
+const inputKeySchema = z.string().min(1).max(100);
+const inputTextSchema = z.string().max(100_000);
+const clickCountSchema = z.number().int().min(1).max(3);
+const inputStepsSchema = z.number().int().min(1).max(200);
+const mouseMoveEventSchema = z.object({ type: z.literal('mouseMove'), x: z.number(), y: z.number(), steps: inputStepsSchema.optional(), durationMs: inputDurationSchema.optional() }).strict();
+const mouseDownEventSchema = z.object({ type: z.literal('mouseDown'), button: mouseButtonSchema.optional(), clickCount: clickCountSchema.optional() }).strict();
+const mouseUpEventSchema = z.object({ type: z.literal('mouseUp'), button: mouseButtonSchema.optional(), clickCount: clickCountSchema.optional() }).strict();
+const clickEventSchema = z.object({ type: z.literal('click'), x: z.number(), y: z.number(), button: mouseButtonSchema.optional(), clickCount: clickCountSchema.optional(), delayMs: inputDurationSchema.optional() }).strict();
+const wheelEventSchema = z.object({ type: z.literal('wheel'), deltaX: z.number().optional(), deltaY: z.number() }).strict();
+const keyDownEventSchema = z.object({ type: z.literal('keyDown'), key: inputKeySchema }).strict();
+const keyUpEventSchema = z.object({ type: z.literal('keyUp'), key: inputKeySchema }).strict();
+const pressEventSchema = z.object({ type: z.literal('press'), key: inputKeySchema, delayMs: inputDurationSchema.optional() }).strict();
+const typeEventSchema = z.object({ type: z.literal('type'), text: inputTextSchema, delayMs: z.number().int().nonnegative().max(1_000).optional() }).strict();
+const insertTextEventSchema = z.object({ type: z.literal('insertText'), text: inputTextSchema }).strict();
+const tapEventSchema = z.object({ type: z.literal('tap'), x: z.number(), y: z.number() }).strict();
+const longPressEventSchema = z.object({ type: z.literal('longPress'), x: z.number(), y: z.number(), durationMs: inputDurationSchema.optional() }).strict();
+const swipeEventSchema = z.object({ type: z.literal('swipe'), from: pointSchema, to: pointSchema, steps: inputStepsSchema.optional(), durationMs: inputDurationSchema.optional() }).strict();
+const pinchEventSchema = z.object({ type: z.literal('pinch'), x: z.number(), y: z.number(), scale: z.number().min(0.1).max(10), steps: inputStepsSchema.optional(), durationMs: inputDurationSchema.optional() }).strict();
+const waitEventSchema = z.object({ type: z.literal('wait'), durationMs: inputDurationSchema }).strict();
+const dropFilesEventSchema = z.object({ type: z.literal('dropFiles'), x: z.number(), y: z.number(), uploadIds: z.array(idSchema).min(1).max(20) }).strict();
+export const inputEventSchema = z.discriminatedUnion('type', [
+  mouseMoveEventSchema,
+  mouseDownEventSchema,
+  mouseUpEventSchema,
+  clickEventSchema,
+  wheelEventSchema,
+  keyDownEventSchema,
+  keyUpEventSchema,
+  pressEventSchema,
+  typeEventSchema,
+  insertTextEventSchema,
+  tapEventSchema,
+  longPressEventSchema,
+  swipeEventSchema,
+  pinchEventSchema,
+  waitEventSchema,
+  dropFilesEventSchema,
+]);
+// The events of an input list that reach a private display's window as OS-level input (no touch, no file drops).
+export const windowInputEventSchema = z.discriminatedUnion('type', [
+  mouseMoveEventSchema,
+  mouseDownEventSchema,
+  mouseUpEventSchema,
+  clickEventSchema,
+  wheelEventSchema,
+  keyDownEventSchema,
+  keyUpEventSchema,
+  pressEventSchema,
+  typeEventSchema,
+  waitEventSchema,
+]);
+export type WindowInputEvent = z.infer<typeof windowInputEventSchema>;
+export type InputEvent = z.infer<typeof inputEventSchema>;
+export const maxInputEvents = 500;
+export const maxInputDurationMs = 60_000;
+
+// The permissions a client can grant (Playwright's names); camera, microphone and geolocation reach the person's
+// devices only when the browser runs on the person's computer.
+export const permissionSchema = z.enum(['geolocation', 'notifications', 'camera', 'microphone', 'clipboard-read', 'clipboard-write', 'midi', 'background-sync', 'ambient-light-sensor', 'accelerometer', 'gyroscope', 'magnetometer', 'payment-handler', 'storage-access', 'local-fonts']);
 
 export const commandSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('navigate'), url: z.string().min(1), tabId: tabIdSchema }).strict(),
@@ -388,7 +452,8 @@ export const commandSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('cuaDrag'), path: z.array(pointSchema).min(1), modifiers: z.array(keyModifierSchema).optional(), tabId: tabIdSchema }).strict(),
   z.object({ method: z.literal('elementInfo'), x: z.number(), y: z.number(), tabId: tabIdSchema }).strict(),
   z.object({ method: z.literal('getDialog'), tabId: tabIdSchema }).strict(),
-  z.object({ method: z.literal('handleDialog'), accept: z.boolean(), promptText: z.string().optional(), tabId: tabIdSchema }).strict(),
+  // An `auth` dialog is accepted with username and password; a `certificate` dialog is accepted to open the site anyway.
+  z.object({ method: z.literal('handleDialog'), accept: z.boolean(), promptText: z.string().optional(), username: z.string().max(1_000).optional(), password: z.string().max(1_000).optional(), tabId: tabIdSchema }).strict(),
   z.object({
     method: z.literal('waitFor'),
     selector: z.string().min(1).optional(),
@@ -416,6 +481,20 @@ export const commandSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('recordingStatus'), recordingId: z.string().min(1) }).strict(),
   z.object({ method: z.literal('recordingCancel'), recordingId: z.string().min(1) }).strict(),
   z.object({ method: z.literal('setAiCursor'), visible: z.boolean() }).strict(),
+  // Runs an input list as a person gives input; see inputEventSchema.
+  z.object({ method: z.literal('input'), events: z.array(inputEventSchema).min(1).max(maxInputEvents), tabId: tabIdSchema }).strict(),
+  // The agent's own clipboard in this session; the system clipboard is never read or written.
+  z.object({ method: z.literal('clipboardRead') }).strict(),
+  z.object({ method: z.literal('clipboardWrite'), text: z.string().max(1_000_000) }).strict(),
+  // The tab printed to PDF (Chromium), returned as bytes.
+  z.object({ method: z.literal('pdf'), landscape: z.boolean().optional(), printBackground: z.boolean().optional(), format: z.enum(['A3', 'A4', 'A5', 'Legal', 'Letter', 'Tabloid']).optional(), scale: z.number().min(0.1).max(2).optional(), pageRanges: z.string().max(200).optional(), tabId: tabIdSchema }).strict(),
+  // Browser permissions of the session, for every origin or one.
+  z.object({ method: z.literal('grantPermissions'), permissions: z.array(permissionSchema).min(1).max(20), origin: z.string().url().optional() }).strict(),
+  z.object({ method: z.literal('clearPermissions') }).strict(),
+  // Window-level control, only for a session with its own private display (option --private-displays).
+  z.object({ method: z.literal('windowScreenshot') }).strict(),
+  z.object({ method: z.literal('windowInput'), events: z.array(windowInputEventSchema).min(1).max(maxInputEvents) }).strict(),
+  z.object({ method: z.literal('browserShortcut'), name: z.enum(['zoomIn', 'zoomOut', 'zoomReset', 'find', 'back', 'forward', 'reload']) }).strict(),
 ]);
 export type Command = z.infer<typeof commandSchema>;
 export type CommandMethod = Command['method'];
@@ -497,7 +576,8 @@ export const commandResultSchema = z.object({
   tab: tabSummarySchema.optional(),
   value: z.unknown().optional(),
   element: snapshotElementSchema.optional(),
-  dialog: z.object({ type: z.enum(['alert', 'confirm', 'prompt', 'beforeunload']), message: z.string(), defaultPrompt: z.string().optional() }).nullable().optional(),
+  dialog: z.object({ type: z.enum(['alert', 'confirm', 'prompt', 'beforeunload', 'auth', 'certificate']), message: z.string(), defaultPrompt: z.string().optional(), url: z.string().optional() }).nullable().optional(),
+  pdf: z.object({ base64: z.string(), sizeBytes: z.number().int() }).optional(),
   downloads: z.array(downloadSchema).optional(),
   recording: recordingJobSchema.optional(),
   error: errorSchema.optional(),

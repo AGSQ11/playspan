@@ -19,6 +19,7 @@ import fs from 'fs';
 import { playwright } from '../../inprocess';
 import { registry } from '../../server/registry/index';
 import { PlaySpanError } from './errors';
+import { findXvfb } from './privateDisplay';
 
 import type * as api from '../../..';
 import type { PlaySpanServerConfig } from './config';
@@ -29,6 +30,8 @@ export type LaunchOptions = {
   userDataDir: string;
   downloadsPath: string;
   viewport: { width: number, height: number };
+  // The session's private display; the window then fills it from its top left corner.
+  display?: { DISPLAY: string, XAUTHORITY: string };
 };
 
 // One browser process per session: a crash or a memory problem stays inside one session, and ending the
@@ -54,7 +57,8 @@ export async function launchSessionContext(config: PlaySpanServerConfig, options
       ...(options.engine === 'chromium' ? { chromiumSandbox: config.chromiumSandbox } : {}),
       // A headed window is sized to hold the fixed viewport and the browser's own toolbar, so the person at the
       // window, the viewers and the agent's coordinates all see the same page area.
-      ...(!config.headless && options.engine === 'chromium' ? { args: [`--window-size=${options.viewport.width},${options.viewport.height + chromiumToolbarHeight}`] } : {}),
+      ...(!config.headless && options.engine === 'chromium' ? { args: [`--window-size=${options.viewport.width},${options.viewport.height + chromiumToolbarHeight}`, ...(options.display ? ['--window-position=0,0'] : [])] } : {}),
+      ...(options.display ? { env: { ...process.env, ...options.display } } : {}),
     });
     engineLaunchFailures.delete(options.engine);
     return context;
@@ -73,13 +77,15 @@ export async function launchSessionContext(config: PlaySpanServerConfig, options
   }
 }
 
-const chromiumToolbarHeight = 90;
+export const chromiumToolbarHeight = 90;
 
 // A headed browser needs a display. On Linux that is an X or Wayland server named in the environment; macOS
 // and Windows always have one for a logged-in user.
-export function displayUnavailableReason(config: Pick<PlaySpanServerConfig, 'headless'>, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
+export function displayUnavailableReason(config: Pick<PlaySpanServerConfig, 'headless'> & Partial<Pick<PlaySpanServerConfig, 'privateDisplays'>>, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
   if (config.headless || platform !== 'linux')
     return undefined;
+  if (config.privateDisplays)
+    return findXvfb(env) ? undefined : 'The worker gives each session its own display but Xvfb is not installed (package xvfb or xorg-x11-server-Xvfb).';
   if (env.DISPLAY || env.WAYLAND_DISPLAY)
     return undefined;
   return 'The worker runs headed browsers but has no display. Set DISPLAY (for example to a virtual display started with Xvfb) or WAYLAND_DISPLAY.';

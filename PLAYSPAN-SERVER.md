@@ -70,8 +70,10 @@ client (CodeSpan sends one fixed value per server). `Idempotency-Key` makes `POS
 | `POST /v1/sessions/:id/commands/:requestId/cancel` | cancel a running command |
 | `POST /v1/sessions/:id/control` | `take`, `return`, `pause`, `resume`, `enter-private`, `exit-private`, `request-human`, `release-human` |
 | `GET /v1/sessions/:id/events?after=N&waitMs=M` | events after sequence `N`; waits up to `M` ms for a new one |
-| `POST /v1/sessions/:id/uploads?name=` | store a file (raw body) for `setInputFiles` |
+| `POST /v1/sessions/:id/uploads?name=` | store a file (raw body) for `setInputFiles`, `fileChooserSetFiles` and a `dropFiles` input event |
 | `GET /v1/sessions/:id/downloads/:downloadId` | the bytes of a finished download |
+| `GET /v1/sessions/:id/recordings/:recordingId` | the WebM file of a completed recording |
+| `POST /v1/sessions/:id/window/show` | bring a headed session's window with the active tab to the front |
 | `GET/POST /v1/profiles`, `GET/PATCH/DELETE /v1/profiles/:id`, `POST /v1/profiles/:id/clear` | profiles |
 | `GET /v1/diagnostics` | counters and recent event codes, without page content |
 | `WS /v1/sessions/:id/viewer[?viewerId=]` | live frames and human input |
@@ -86,7 +88,10 @@ action. The codes are in `errorCodeSchema` of `protocol.ts`.
 
 The agent command set follows CodeSpan's browser contract (navigate, back, forward, reload, snapshot, click, fill, type,
 press, key combinations, scroll, hover, select, check, drag, element info, dialogs, waits, Playwright locator
-operations, viewport, tabs, downloads, file inputs). There is no command that runs page JavaScript.
+operations, viewport, tabs, downloads, file inputs) and adds what a person does with a browser: page scripts (run inside
+the page, never in the worker), file choosers, recordings, tab claiming, input lists, the agent's own clipboard,
+popups, PDF, permissions, sign-in and certificate dialogs, and window-level control on a private display. See
+[Agent capabilities](#agent-capabilities); `GET /v1/server` lists the features a worker offers.
 
 ## Session lifecycle and control
 
@@ -157,9 +162,11 @@ While `private` is set:
 - events record no URL or title; logs and diagnostics never hold input, frames or page text;
 - every field that receives typed text is marked first; agent snapshots show `[hidden]` for it, screenshots paint it
   over, and text read with locators is cleaned of its value; text typed in private mode is also removed from every agent
-  answer for the rest of the session.
+  answer for the rest of the session (page script results and the agent's clipboard included);
+- the AI cursor is hidden, and a running agent recording is discarded.
 
-Password fields, one-time-code fields and card fields are treated the same way at all times.
+Password fields, one-time-code fields and card fields are treated the same way at all times; a password field never
+copies into the agent's clipboard.
 
 What it does not protect: a trusted administrator of the worker host can read anything the browser shows or stores,
 including private input, the profiles and the session folders. Private mode protects the person against the model, the
@@ -295,6 +302,7 @@ Command line options win over environment variables; environment variables win o
 | `PLAYSPAN_SERVER_DEFAULT_ENGINE` | | first engine | engine of a session that names none |
 | `PLAYSPAN_SERVER_HEADED` | `--headed` | off | `1`: windows (needs a display, and the full Chromium build: `install --no-shell chromium`) |
 | `PLAYSPAN_SERVER_FOCUS_POLICY` | `--focus-policy` | `agent` | `never`: an agent tab switch does not bring the window or tab to the front |
+| `PLAYSPAN_SERVER_PRIVATE_DISPLAYS` | `--private-displays` | off | `1` with a headed Linux worker: each session gets its own Xvfb display, sized to its window (window-level control) |
 | | `--ready-json` | off | print `{"event":"ready","url","serverId"}` on standard output once listening (for a parent process) |
 | `PLAYSPAN_SERVER_CHROMIUM_SANDBOX` | | on | `0`: turn off the Chromium OS sandbox (only knowingly) |
 | `PLAYSPAN_SERVER_MAX_SESSIONS` | `--max-sessions` | `4` | sessions on this worker |
@@ -338,6 +346,71 @@ Beyond navigation, snapshots and input, the agent API covers what a person does 
   `GET /v1/sessions/:id/recordings/:recordingId`. One recording per session. A takeover or private sign-in discards a
   running recording, because its frames would show what the person does.
 - **`domCuaScroll`:** scrolls from a snapshot ref's centre or from the viewport centre.
+- **Input lists:** `input {events}` runs up to 500 low-level events in order, as a person gives input (see below).
+- **Agent clipboard:** `clipboardRead` and `clipboardWrite {text}` use the session's own clipboard (see below).
+- **Popups:** `waitForEvent` with `event: popup` returns `{tabId}` of the next tab the page opens.
+- **PDF:** `pdf {format?, landscape?, printBackground?, scale?, pageRanges?}` returns the tab printed to PDF as base64
+  (Chromium, also headed; at most 25 MiB).
+- **Permissions:** `grantPermissions {permissions, origin?}` and `clearPermissions` set the session's browser
+  permissions (Playwright's names). A client decides who may grant what (CodeSpan asks the person for camera,
+  microphone and location).
+- **Sign-in and certificate dialogs:** a navigation the browser refuses for HTTP authentication or a certificate error
+  fails with a hint, and `getDialog` returns a dialog of type `auth` or `certificate` (with `url`). `handleDialog`
+  accepts an `auth` dialog with `username` and `password` (kept for that origin for the rest of the session) and opens
+  the page again; it accepts a `certificate` dialog by ignoring certificate errors for that tab while it stays on that
+  host (Chromium; the exception ends before the tab opens another host). Dismissing leaves the page refused.
+
+### Window-level control
+
+A headed Linux worker started with `--private-displays` (or `PLAYSPAN_SERVER_PRIVATE_DISPLAYS=1`) gives each session
+its own virtual display (Xvfb), sized to the browser window. The window is then the whole display, so the server can
+read and drive it without touching another session or a person's screen; it talks the X11 protocol itself and needs
+no other program. Feature `window-control`.
+
+- `windowScreenshot` returns the whole window as PNG: the browser's toolbar, native `<select>` lists, permission and
+  sign-in prompts included.
+- `windowInput {events}` sends OS-level input to the window: the events of an input list without touch and file
+  drops, in window coordinates (the screenshot's).
+- `browserShortcut {name}` presses one of the browser's own shortcuts: `zoomIn`, `zoomOut`, `zoomReset`, `find`,
+  `back`, `forward`, `reload`.
+
+Without a private display these commands are refused with `capability_unsupported`.
+
+### Input lists
+
+`input` takes events of these types, all sent as real browser input:
+
+| Event         | Fields                                                  | What the page receives                                 |
+| ------------- | ------------------------------------------------------- | ------------------------------------------------------ |
+| `mouseMove`   | `x`, `y`, `steps?`, `durationMs?`                       | pointer moves spread over the duration                 |
+| `mouseDown`   | `button?`, `clickCount?`                                | a button press at the pointer, held until `mouseUp`    |
+| `mouseUp`     | `button?`, `clickCount?`                                | the release                                            |
+| `click`       | `x`, `y`, `button?`, `clickCount?`, `delayMs?`          | a move and a click (double with `clickCount: 2`)       |
+| `wheel`       | `deltaX?`, `deltaY`                                     | a wheel turn at the pointer                            |
+| `keyDown`     | `key`                                                   | a key press held until `keyUp` (modifiers change later events) |
+| `keyUp`       | `key`                                                   | the release                                            |
+| `press`       | `key` (a key or combination such as `Control+A`), `delayMs?` | key down and up                                   |
+| `type`        | `text`, `delayMs?`                                      | one key press per character                            |
+| `insertText`  | `text`                                                  | text as an input method inserts it                     |
+| `tap`, `longPress` | `x`, `y`, `durationMs?`                            | touch (Chromium sessions)                              |
+| `swipe`       | `from`, `to`, `steps?`, `durationMs?`                   | a one-finger touch move (Chromium sessions)            |
+| `pinch`       | `x`, `y`, `scale`, `steps?`, `durationMs?`              | a two-finger touch move (Chromium sessions)            |
+| `wait`        | `durationMs`                                            | nothing                                                |
+| `dropFiles`   | `x`, `y`, `uploadIds`                                   | a drop of the session's uploads, as dragged in from outside |
+
+HTML5 drag and drop works with `mouseDown`, moves and `mouseUp`. The list is refused before any event runs when it is
+invalid, uses touch on Firefox or would take longer than 60 s or the command deadline; a failing event is named by its
+index (`Input event 3 (mouseUp) failed: …`). Keys and buttons still held at the end, or after a failure, are released.
+The AI cursor follows the pointer events; key and button events do not wait for it. On Firefox, a file drop is a drop
+event the page creates for itself (`isTrusted` false), because Firefox has no input path for it.
+
+### Agent clipboard
+
+The session keeps the agent's own clipboard; the server never reads or writes the system clipboard. In an input list,
+Control or Meta with C or X copies or cuts the page's selection (the page's `copy` or `cut` handler may change what is
+copied; a password field never copies), and Control or Meta with V pastes (the page's `paste` handler gets the text;
+otherwise the text is inserted into the focused field). `clipboardRead` returns the text, cleaned of text typed
+privately; `clipboardWrite` sets it. Both are allowed in observe-only sessions because they do not touch the page.
 
 ### AI cursor
 
@@ -354,7 +427,8 @@ privately, so a person's input is never drawn as the agent's. `createSession` op
 With `--headed` every session has a real browser window. On Linux the server needs `DISPLAY` or `WAYLAND_DISPLAY`;
 without one, `GET /v1/server` reports `display_unavailable` and creating a session is refused with that code. On a
 host without a screen, start a virtual display for the service (for example `Xvfb -displayfd 3 -nolisten tcp`) and pass
-its `DISPLAY`. A headed session ends with `browser_closed` when its browser stops (the person closed the last window,
+its `DISPLAY`, or start the worker with `--private-displays`: then every session starts its own Xvfb (a fresh cookie, no
+TCP port, ended with the session), no `DISPLAY` is needed, and window-level control becomes available. A headed session ends with `browser_closed` when its browser stops (the person closed the last window,
 or it crashed) instead of opening a new window. `POST /v1/sessions/:id/window/show` brings the window with the active
 tab to the front (feature `window` in `GET /v1/server`). Headless sessions use the `chromium-headless-shell` build; headed sessions use the full `chromium` build,
 and each mode checks for its own build. The window is sized to hold the session viewport plus the toolbar.
@@ -447,7 +521,14 @@ Removal: `systemctl disable --now playspan-server`, remove the unit and `/etc/pl
 - Page-level streaming shows the page only (also when headed; the person at the window sees the real browser): no browser chrome, no OS dialogs (file pickers, print, HTTP authentication,
   permission prompts), no extension pop-ups. JavaScript dialogs, file inputs (through uploads) and downloads are covered.
 - Clipboard: the viewer can paste text the person chose; copying from the remote page to the person's clipboard is not
-  offered.
+  offered. The agent's clipboard is separate from both.
+- Touch input in an agent's input list needs a Chromium session; touch gestures show no AI cursor.
+- PDF and certificate exceptions need a Chromium session. A certificate exception lasts while the tab stays on that
+  host; an open connection to it may still be reused afterwards.
+- Native `<select>` lists and browser permission prompts are not shown to viewers; the agent selects options with
+  `select`/`selectOption`, grants permissions with `grantPermissions`, or, on a private display, sees and answers
+  them with `windowScreenshot` and `windowInput`.
+- Window-level control needs Linux, a headed worker and `--private-displays`; window input shows no AI cursor.
 - A server restart ends all live sessions; only persistent profiles survive.
 - Incremental snapshots (above) belong to the MCP tools; the server protocol returns full observations.
 - Firefox and WebKit were not run on the reference host.
