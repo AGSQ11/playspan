@@ -33,7 +33,10 @@ const root = path.join(__dirname, '..', '..');
 const packageDir = path.join(root, 'packages', 'playwright-core');
 const schemaFile = path.join(packageDir, 'src', 'tools', 'server', 'protocol.v1.schema.json');
 
-const entries = ['package.json', 'cli.js', 'index.js', 'index.mjs', 'browsers.json', 'LICENSE', 'NOTICE', 'ThirdPartyNotices.txt', 'bin', 'lib'];
+const entries = ['package.json', 'cli.js', 'index.js', 'index.mjs', 'browsers.json', 'ThirdPartyNotices.txt', 'bin', 'lib'];
+// The licence files come from the repository root: the package holds copies only after workspace tooling ran, so a
+// clean build would ship without them and its manifest would differ from a build in a used checkout.
+const rootEntries = ['LICENSE', 'NOTICE'];
 
 function argument(name) {
   const index = process.argv.indexOf(name);
@@ -77,6 +80,8 @@ function main() {
     if (fs.existsSync(source))
       fs.cpSync(source, path.join(out, entry), { recursive: true });
   }
+  for (const entry of rootEntries)
+    fs.copyFileSync(path.join(root, entry), path.join(out, entry));
   fs.copyFileSync(schemaFile, path.join(out, 'protocol.v1.schema.json'));
 
   const packageJSON = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8'));
