@@ -70,8 +70,10 @@ client (CodeSpan sends one fixed value per server). `Idempotency-Key` makes `POS
 | `POST /v1/sessions/:id/commands/:requestId/cancel` | cancel a running command |
 | `POST /v1/sessions/:id/control` | `take`, `return`, `pause`, `resume`, `enter-private`, `exit-private`, `request-human`, `release-human` |
 | `GET /v1/sessions/:id/events?after=N&waitMs=M` | events after sequence `N`; waits up to `M` ms for a new one |
-| `POST /v1/sessions/:id/uploads?name=` | store a file (raw body) for `setInputFiles` |
+| `POST /v1/sessions/:id/uploads?name=` | store a file (raw body) for `setInputFiles`, `fileChooserSetFiles` and a `dropFiles` input event |
 | `GET /v1/sessions/:id/downloads/:downloadId` | the bytes of a finished download |
+| `GET /v1/sessions/:id/recordings/:recordingId` | the WebM file of a completed recording |
+| `POST /v1/sessions/:id/window/show` | bring a headed session's window with the active tab to the front |
 | `GET/POST /v1/profiles`, `GET/PATCH/DELETE /v1/profiles/:id`, `POST /v1/profiles/:id/clear` | profiles |
 | `GET /v1/diagnostics` | counters and recent event codes, without page content |
 | `WS /v1/sessions/:id/viewer[?viewerId=]` | live frames and human input |
@@ -86,7 +88,10 @@ action. The codes are in `errorCodeSchema` of `protocol.ts`.
 
 The agent command set follows CodeSpan's browser contract (navigate, back, forward, reload, snapshot, click, fill, type,
 press, key combinations, scroll, hover, select, check, drag, element info, dialogs, waits, Playwright locator
-operations, viewport, tabs, downloads, file inputs). There is no command that runs page JavaScript.
+operations, viewport, tabs, downloads, file inputs) and adds what a person does with a browser: page scripts (run inside
+the page, never in the worker), file choosers, recordings, tab claiming, input lists, the agent's own clipboard,
+popups, PDF, permissions, sign-in and certificate dialogs, and window-level control on a private display. See
+[Agent capabilities](#agent-capabilities); `GET /v1/server` lists the features a worker offers.
 
 ## Session lifecycle and control
 
@@ -157,9 +162,11 @@ While `private` is set:
 - events record no URL or title; logs and diagnostics never hold input, frames or page text;
 - every field that receives typed text is marked first; agent snapshots show `[hidden]` for it, screenshots paint it
   over, and text read with locators is cleaned of its value; text typed in private mode is also removed from every agent
-  answer for the rest of the session.
+  answer for the rest of the session (page script results and the agent's clipboard included);
+- the AI cursor is hidden, and a running agent recording is discarded.
 
-Password fields, one-time-code fields and card fields are treated the same way at all times.
+Password fields, one-time-code fields and card fields are treated the same way at all times; a password field never
+copies into the agent's clipboard.
 
 What it does not protect: a trusted administrator of the worker host can read anything the browser shows or stores,
 including private input, the profiles and the session folders. Private mode protects the person against the model, the
@@ -295,6 +302,7 @@ Command line options win over environment variables; environment variables win o
 | `PLAYSPAN_SERVER_DEFAULT_ENGINE` | | first engine | engine of a session that names none |
 | `PLAYSPAN_SERVER_HEADED` | `--headed` | off | `1`: windows (needs a display, and the full Chromium build: `install --no-shell chromium`) |
 | `PLAYSPAN_SERVER_FOCUS_POLICY` | `--focus-policy` | `agent` | `never`: an agent tab switch does not bring the window or tab to the front |
+| `PLAYSPAN_SERVER_PRIVATE_DISPLAYS` | `--private-displays` | off | `1` with a headed Linux worker: each session gets its own Xvfb display, sized to its window (window-level control) |
 | | `--ready-json` | off | print `{"event":"ready","url","serverId"}` on standard output once listening (for a parent process) |
 | `PLAYSPAN_SERVER_CHROMIUM_SANDBOX` | | on | `0`: turn off the Chromium OS sandbox (only knowingly) |
 | `PLAYSPAN_SERVER_MAX_SESSIONS` | `--max-sessions` | `4` | sessions on this worker |
@@ -419,7 +427,8 @@ privately, so a person's input is never drawn as the agent's. `createSession` op
 With `--headed` every session has a real browser window. On Linux the server needs `DISPLAY` or `WAYLAND_DISPLAY`;
 without one, `GET /v1/server` reports `display_unavailable` and creating a session is refused with that code. On a
 host without a screen, start a virtual display for the service (for example `Xvfb -displayfd 3 -nolisten tcp`) and pass
-its `DISPLAY`. A headed session ends with `browser_closed` when its browser stops (the person closed the last window,
+its `DISPLAY`, or start the worker with `--private-displays`: then every session starts its own Xvfb (a fresh cookie, no
+TCP port, ended with the session), no `DISPLAY` is needed, and window-level control becomes available. A headed session ends with `browser_closed` when its browser stops (the person closed the last window,
 or it crashed) instead of opening a new window. `POST /v1/sessions/:id/window/show` brings the window with the active
 tab to the front (feature `window` in `GET /v1/server`). Headless sessions use the `chromium-headless-shell` build; headed sessions use the full `chromium` build,
 and each mode checks for its own build. The window is sized to hold the session viewport plus the toolbar.
